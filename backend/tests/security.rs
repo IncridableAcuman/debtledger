@@ -298,3 +298,117 @@ async fn concurrent_replays_of_one_client_id_return_the_same_row() {
     assert_eq!(ids.len(), 1, "all replays must return the same transaction");
     assert_eq!(balance(&app, &token, &c).await, 7000);
 }
+
+/// App as deployed behind Render's edge: TRUST_PROXY, CLIENT_IP_HEADER=true-client-ip, 2 hops.
+async fn proxied_app(client_ip_header: Option<&str>) -> axum::Router {
+    let (state, pool) = state_and_pool().await;
+    let mut config = (*state.config).clone();
+    config.trust_proxy = true;
+    config.trust_proxy_hops = 2;
+    config.client_ip_header = client_ip_header.map(str::to_string);
+    qarzdaftar::app(qarzdaftar::state::AppState::new(pool, config))
+}
+
+/// Login attempt from TCP peer `peer` with arbitrary extra headers (repeated names are appended).
+async fn login_with_headers(app: &axum::Router, peer: &str, headers: &[(&str, &str)]) -> StatusCode {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/api/auth/login")
+        .header(header::CONTENT_TYPE, "application/json");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let body = json!({ "phone": random_phone(), "password": "xato-parol" }).to_string();
+    let mut req = req.body(Body::from(body)).unwrap();
+    let addr: SocketAddr = format!("{peer}:40000").parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(addr));
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn forged_ip_headers_are_ignored_without_trust_proxy() {
+    let app = app().await; // TRUST_PROXY=false (direct exposure / local)
+    for i in 0..30 {
+        let fake = format!("198.51.100.{i}");
+        let st = login_with_headers(
+            &app,
+            "203.0.113.30",
+            &[
+                ("true-client-ip", &fake),
+                ("cf-connecting-ip", &fake),
+                ("x-forwarded-for", &fake),
+                ("x-real-ip", &fake),
+            ],
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+    // Rotating forged headers did not create fresh buckets: the peer is blocked.
+    assert_eq!(
+        login_with_headers(&app, "203.0.113.30", &[("true-client-ip", "198.51.100.250")]).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn smuggled_or_malformed_edge_header_cannot_pick_a_bucket() {
+    let app = proxied_app(Some("true-client-ip")).await;
+    // The edge (simulated) puts the real client 203.0.113.40 second-from-right in X-Forwarded-For.
+    // The attacker rotates a forged True-Client-IP, each time smuggled next to a second copy or
+    // as a comma list: such values are ignored, so every request lands in the real client's bucket.
+    for i in 0..30 {
+        let fake = format!("198.51.100.{i}");
+        let xff = format!("{fake}, 203.0.113.40, 172.70.9.9");
+        let list = format!("{fake}, 203.0.113.40");
+        let headers: Vec<(&str, &str)> = if i % 2 == 0 {
+            vec![("true-client-ip", &fake), ("true-client-ip", "203.0.113.40"), ("x-forwarded-for", &xff)]
+        } else {
+            vec![("true-client-ip", &list), ("x-forwarded-for", &xff)]
+        };
+        assert_eq!(login_with_headers(&app, "10.0.0.5", &headers).await, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        login_with_headers(
+            &app,
+            "10.0.0.5",
+            &[("x-forwarded-for", "198.51.100.99, 203.0.113.40, 172.70.9.9")]
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn one_client_exhausting_its_limit_does_not_block_others() {
+    let app = proxied_app(Some("true-client-ip")).await;
+    for _ in 0..31 {
+        login_with_headers(&app, "10.0.0.5", &[("true-client-ip", "203.0.113.50")]).await;
+    }
+    assert_eq!(
+        login_with_headers(&app, "10.0.0.5", &[("true-client-ip", "203.0.113.50")]).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Same proxy peer, different client as reported by the edge: own bucket.
+    assert_eq!(
+        login_with_headers(&app, "10.0.0.5", &[("true-client-ip", "203.0.113.51")]).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn short_forwarded_chain_falls_back_to_peer_not_forged_entry() {
+    // No edge header configured; X-Forwarded-For shorter than the trusted hop count means no proxy
+    // appended anything, so its single entry may be forged: the peer is used instead.
+    let app = proxied_app(None).await;
+    for i in 0..30 {
+        let fake = format!("198.51.100.{i}");
+        assert_eq!(
+            login_with_headers(&app, "203.0.113.60", &[("x-forwarded-for", &fake)]).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        login_with_headers(&app, "203.0.113.60", &[("x-forwarded-for", "198.51.100.200")]).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}

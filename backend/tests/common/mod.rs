@@ -30,6 +30,8 @@ pub async fn state_and_pool() -> (AppState, sqlx::PgPool) {
     let pool = qarzdaftar::connect(&url).await.expect("test database unavailable (run `make db`)");
     let config = Config {
         database_url: url,
+        database_migration_url: None,
+        database_max_connections: 20,
         jwt_secret: "test-secret-test-secret".into(),
         bind_addr: String::new(),
         cors_origins: vec![],
@@ -41,6 +43,9 @@ pub async fn state_and_pool() -> (AppState, sqlx::PgPool) {
         telegram_api_base: String::new(),
         public_url: None,
         trust_proxy: false,
+        trust_proxy_hops: 1,
+        client_ip_header: None,
+        debug_client_ip: false,
         auth_rate_limit_per_ip: 30,
         public_rate_limit_per_ip: 120,
     };

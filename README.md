@@ -4,7 +4,7 @@ Oziq-ovqat va savdo do'konlari uchun **elektron qarz daftari** (SaaS). Qog'oz da
 har bir xaridorning alohida hisob varag'i, qarz va to'lovlar avtomatik hisoblanadi, hech bir yozuv
 o'chirilmaydi, internet bo'lmasa ham ishlaydi.
 
-**Stack:** Rust (Axum, Tokio, SQLx) · PostgreSQL · React + TypeScript (Vite, Tailwind CSS v4, TanStack Query) · Docker + Caddy
+**Stack:** Rust (Axum, Tokio, SQLx) · PostgreSQL (production: Neon) · React + TypeScript (Vite, Tailwind CSS v4, TanStack Query) · Docker · Render
 
 ## Imkoniyatlar
 
@@ -81,6 +81,13 @@ CI (`.github/workflows/ci.yml`, push `main` va PR): fmt/clippy/unit → Postgres
 
 ## Production
 
+**Asosiy: Render + Neon.** Repo ildizidagi [`render.yaml`](render.yaml) Blueprint: Render → New →
+Blueprint → repo → Neon `DATABASE_URL` va bir nechta sirni kiritasiz. Butun ma'lumot Neon Postgres'da
+(fayl saqlash yo'q). To'liq qo'llanma, zaxira (Neon PITR + `pg_dump`) va tekshiruv ro'yxati:
+[`docs/DEPLOY_RENDER.md`](docs/DEPLOY_RENDER.md).
+
+**Muqobil: o'z serveringiz** (Docker Compose + Caddy + Postgres):
+
 ```bash
 cp deploy/.env.prod.example deploy/.env.prod   # DOMAIN, parollar, JWT_SECRET
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
@@ -107,4 +114,5 @@ Zaxira nusxa: `BACKUP_COMPOSE_FILE=deploy/docker-compose.prod.yml make backup`, 
 
 Batafsil: [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.1), [`docs/API.md`](docs/API.md),
 [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
-[`docs/SECURITY.md`](docs/SECURITY.md), [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md).
+[`docs/SECURITY.md`](docs/SECURITY.md), [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md),
+[`docs/DEPLOY_RENDER.md`](docs/DEPLOY_RENDER.md).

@@ -4,6 +4,10 @@ Ikki skript: `scripts/backup.sh` (zaxira) va `scripts/restore_verify.sh` (zaxira
 tiklab, yaroqliligini tekshirish). Ikkalasi ham parolni kodda saqlamaydi: hammasi muhit
 o'zgaruvchilari orqali.
 
+> **Neon (production, Render):** asosiy himoya — Neon point-in-time restore va branch'lar; bu skriptlar
+> esa Neon'dan tashqarida mustaqil nusxa uchun. Neon URL'ini `BACKUP_DATABASE_URL`ga bering
+> (`?sslmode=require` hisobga olinadi). Batafsil: [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md#3-zaxira-va-tiklash-neon).
+
 ## 1. Zaxira nusxa olish
 
 ```bash

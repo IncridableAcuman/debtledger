@@ -27,6 +27,8 @@ export PGHOST="${BASH_REMATCH[5]}"
 export PGPORT="${BASH_REMATCH[7]:-5432}"
 TARGET="$(urldecode "${BASH_REMATCH[8]}")"
 unset PGDATABASE
+# Keep sslmode from the URL query (Neon: sslmode=require); libpq reads it from PGSSLMODE.
+if [[ "$URL" =~ [?\&]sslmode=([a-z-]+) ]]; then export PGSSLMODE="${BASH_REMATCH[1]}"; fi
 
 [[ "$TARGET" =~ ^[A-Za-z0-9_]+_restore_verify$ ]] || die "refusing target database '$TARGET' (name must end with _restore_verify)"
 for app_url in "${DATABASE_URL:-}" "${BACKUP_DATABASE_URL:-}"; do

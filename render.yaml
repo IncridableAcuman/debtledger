@@ -1,0 +1,77 @@
+# Render Blueprint: QarzDaftar (API + built frontend in one Docker web service).
+# Database: Neon Postgres (external; all app state lives there, there is no file storage).
+# Setup guide: docs/DEPLOY_RENDER.md
+#
+# Dashboard -> New -> Blueprint -> pick this repo. Render asks for every `sync: false` value once,
+# on first creation; later changes are made in the service's Environment tab.
+services:
+  - type: web
+    name: qarzdaftar
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Closest Render region to Uzbekistan; create the Neon project in AWS eu-central-1 (Frankfurt)
+    # too, so every query stays in-region. The region cannot be changed later.
+    region: frankfurt
+    # No `plan`: new services get the smallest paid instance (0.5 CPU / 512 MB, always on).
+    # Do NOT use the free plan: it sleeps after inactivity, which stops Telegram polling,
+    # overdue reminders and daily summaries.
+    #
+    # Exactly one instance: rate limits are in memory and only one process may poll the
+    # Telegram bot (see docs/DECISIONS.md D12).
+    numInstances: 1
+    healthCheckPath: /api/health
+    # Deploy only after the GitHub Actions CI for the commit is green.
+    autoDeployTrigger: checksPass
+    # SIGTERM -> the server drains in-flight requests (requests time out after 60 s).
+    maxShutdownDelaySeconds: 60
+    buildFilter:
+      ignoredPaths:
+        - "**/*.md"
+        - docs/**
+        - scripts/**
+        - deploy/**
+        - frontend/e2e/**
+        - .github/**
+    envVars:
+      - key: PORT
+        value: "10000"
+      # Neon connection string, with ?sslmode=require. Use the DIRECT endpoint (host without
+      # "-pooler"); see docs/DEPLOY_RENDER.md for the pooled + DATABASE_MIGRATION_URL variant.
+      - key: DATABASE_URL
+        sync: false
+      # Keep well below the Neon compute's max_connections (smallest compute: ~100).
+      - key: DATABASE_MAX_CONNECTIONS
+        value: "10"
+      # Random 256-bit secret, generated once. Rotating it signs everyone out.
+      - key: JWT_SECRET
+        generateValue: true
+      # Public https address, e.g. https://qarzdaftar.uz or https://qarzdaftar.onrender.com
+      # (links in Telegram messages).
+      - key: PUBLIC_URL
+        sync: false
+      # Platform super admin, created or promoted at startup (phone: 998901234567).
+      - key: SUPER_ADMIN_PHONE
+        sync: false
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+      # From @BotFather; leave empty to run without Telegram.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      # Client IP for the per-IP rate limits. Render appends to X-Forwarded-For without clearing
+      # what the client sent; its observed shape is "<client>, <Cloudflare edge>", so the client is
+      # 2 entries from the right and anything further left is ignored. Neither Render nor
+      # Cloudflare documents this officially: verify it after the first deploy with
+      # DEBUG_CLIENT_IP (docs/DEPLOY_RENDER.md, "Mijoz IP'ni tekshirish") before relying on it.
+      - key: TRUST_PROXY
+        value: "true"
+      - key: TRUST_PROXY_HOPS
+        value: "2"
+      # Opt-in only after the live test proves the edge overwrites a forged value:
+      #   CLIENT_IP_HEADER=true-client-ip
+      - key: DEBUG_CLIENT_IP
+        value: "false"
+      - key: RUST_LOG
+        value: info,tower_http=info,sqlx=warn

@@ -21,6 +21,8 @@
 | D17 | 2027-01-01 | Parol o'zgartirilganda barcha seanslar yopiladi, foydalanuvchi qayta kiradi | Yo'qolgan qurilmani chiqarib yuborishning yagona yo'li (S4) |
 | D18 | 2027-01-01 | Ledger o'zgarmasligi barcha ustunlar va `transaction_items` ga kengaytirildi (migratsiya 0003) | Ledger modeli o'zgarmadi — faqat himoya kuchaytirildi (S7) |
 | D19 | 2027-01-01 | E2E testlar API bergan tayyor build'da, alohida `*_e2e` bazada ishlaydi; baza o'chirilmaydi | Har bir test o'z do'konini yaratadi, shuning uchun eski test ma'lumotlari zararsiz; skript faqat lokal `*_e2e` bazaga ulanadi |
+| D20 | 2027-01-01 | Production: **Render** (Blueprint, bitta Docker web service, Frankfurt) + **Neon** Postgres (AWS Frankfurt) | Barcha holat Postgres'da, fayl saqlash yo'q — Disk/S3 kerak emas. Bitta instansiya (D12, xotiradagi limitlar). Direct Neon endpoint; pooled bo'lsa migratsiyalar `DATABASE_MIGRATION_URL` orqali. Deploy faqat CI yashil bo'lsa (`checksPass`). Compose + Caddy muqobil sifatida qoladi |
+| D21 | 2027-01-01 | Render'da mijoz IP: `X-Forwarded-For` o'ngdan 2-yozuv (`TRUST_PROXY_HOPS=2`); `True-Client-IP` faqat jonli sinovdan keyin (`CLIENT_IP_HEADER`) | Render XFF'ni tozalamaydi, faqat qo'shadi. Sarlavhalar xatti-harakati Render/Cloudflare'ning rasmiy hujjatida yo'q, shuning uchun soxtalashtirib bo'lmaydigan yo'l standart, tekshirish tartibi DEPLOY_RENDER.md'da |
 
 ## Ochiq savollar (Product Owner)
 - Tariflar: bepul/standart/pro farqi nima bo'ladi (xaridorlar soni, xodimlar soni, SMS limiti)? Hozir faqat belgi sifatida saqlanadi.

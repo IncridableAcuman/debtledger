@@ -80,6 +80,8 @@ elif [ -n "$URL" ]; then
   export PGPORT="${BASH_REMATCH[7]:-5432}"
   export PGDATABASE; PGDATABASE="$(urldecode "${BASH_REMATCH[8]}")"
   DB_NAME="$PGDATABASE"
+  # Keep sslmode from the URL query (Neon: sslmode=require); libpq reads it from PGSSLMODE.
+  if [[ "$URL" =~ [?\&]sslmode=([a-z-]+) ]]; then export PGSSLMODE="${BASH_REMATCH[1]}"; fi
 else
   DB_NAME="${PGDATABASE:-}"
   [ -n "$DB_NAME" ] || die "no database configured (set BACKUP_DATABASE_URL, DATABASE_URL, PGDATABASE or BACKUP_COMPOSE_FILE)"
