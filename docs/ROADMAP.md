@@ -1,0 +1,14 @@
+# Bosqichlar
+
+| Bosqich | Holat | Izoh |
+|---|---|---|
+| M1 Arxitektura, DB, autentifikatsiya | ✅ | Axum + SQLx, migratsiyalar, Argon2id, JWT + refresh rotatsiya, rate limit |
+| M2 Do'konlar va foydalanuvchilar | ✅ | Ro'yxatdan o'tish, sotuvchilar, super admin, do'konni to'xtatish |
+| M3 Xaridorlar | ✅ | CRUD, qidiruv, filtr, saralash, arxiv |
+| M4 Qarz yozish va mahsulotlar | ✅ | Summa yoki mahsulotlar, muddat |
+| M5 To'lovlar va hisob-kitob | ✅ | To'lov turlari, bekor qilish, parallel yozuvlarga chidamli |
+| M6 Dashboard va hisobotlar | ✅ | Kunlik/haftalik/oylik, to'lov turlari, top qarzdorlar |
+| M7 PDF, Excel, audit | ✅ | Chop etish/PDF, CSV eksport, audit jurnali, elektron chek |
+| Offline (PWA) | ✅ | Service worker + navbat + idempotentlik |
+| M8 Telegram/SMS | ⏳ | Hozir: havolani qo'lda ulashish. Kerak: provayder tanlovi (DECISIONS) |
+| M9 Testing, security, deployment | 🟡 | Integratsion testlar, Docker + Caddy tayyor. Qoldi: frontend E2E testlari CI'da, OpenAPI fayl, zaxira nusxa (backup) skripti |

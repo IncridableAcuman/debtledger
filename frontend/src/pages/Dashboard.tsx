@@ -21,9 +21,9 @@ function Stat({ label, value, icon, tone = 'slate', to }: { label: string; value
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-slate-500">{label}</p>
-          <p className="tabular mt-1 truncate text-xl font-semibold tracking-tight sm:text-2xl">{value}</p>
+          <p className="tabular mt-1 text-lg font-semibold tracking-tight sm:text-2xl">{value}</p>
         </div>
-        <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-lg', tones[tone])}>
+        <span className={cx('hidden size-10 shrink-0 items-center justify-center rounded-lg sm:flex', tones[tone])}>
           <Icon name={icon} />
         </span>
       </div>
@@ -42,7 +42,7 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader
-        title={`Assalomu alaykum, ${session?.user.full_name.split(' ')[0] ?? ''}`}
+        title={`Assalomu alaykum, ${session?.user.full_name ?? ''}`}
         subtitle={session?.shop?.name}
         actions={
           <>

@@ -1,3 +1,6 @@
+// SQL rows are read into tuples; that is clearer here than one-off structs.
+#![allow(clippy::type_complexity)]
+
 pub mod audit;
 pub mod auth;
 pub mod config;

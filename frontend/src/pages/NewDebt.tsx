@@ -199,7 +199,9 @@ export function NewDebtPage() {
           <Card className="space-y-4 p-5">
             <Field label="To'lash muddati" hint="Ixtiyoriy. Muddat o'tsa, xaridor «muddati o'tgan» ro'yxatiga tushadi">
               <div className="flex flex-wrap gap-2">
-                <Input type="date" min={todayYmd()} value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-44" />
+                <div className="w-44">
+                  <Input type="date" min={todayYmd()} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                </div>
                 {[
                   ['1 hafta', 7],
                   ['2 hafta', 14],

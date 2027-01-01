@@ -85,11 +85,11 @@ export function AdminPage() {
                   <td className="tabular px-4 py-2.5 text-right">{som(s.outstanding, false)}</td>
                   <td className="px-4 py-2.5 text-xs text-slate-500">{s.last_activity ? date(s.last_activity) : '—'}</td>
                   <td className="px-4 py-2.5">
-                    <Select value={s.plan} onChange={(e) => update.mutate({ id: s.id, plan: e.target.value })} className="h-8 w-28">
+                    <div className="w-28"><Select value={s.plan} onChange={(e) => update.mutate({ id: s.id, plan: e.target.value })} className="h-8">
                       <option value="free">Bepul</option>
                       <option value="standard">Standart</option>
                       <option value="pro">Pro</option>
-                    </Select>
+                    </Select></div>
                   </td>
                   <td className="px-4 py-2.5">
                     <div className="flex items-center gap-2">

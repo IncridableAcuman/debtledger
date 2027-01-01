@@ -1,0 +1,79 @@
+# QarzDaftar
+
+Oziq-ovqat va savdo do'konlari uchun **elektron qarz daftari** (SaaS). Qog'oz daftar o'rniga:
+har bir xaridorning alohida hisob varag'i, qarz va to'lovlar avtomatik hisoblanadi, hech bir yozuv
+o'chirilmaydi, internet bo'lmasa ham ishlaydi.
+
+**Stack:** Rust (Axum, Tokio, SQLx) · PostgreSQL · React + TypeScript (Vite, Tailwind CSS v4, TanStack Query) · Docker + Caddy
+
+## Imkoniyatlar
+
+| Modul | Nima qiladi |
+|---|---|
+| Ro'yxatdan o'tish | Istalgan do'kon o'zi ro'yxatdan o'tadi (SaaS); har bir do'kon ma'lumoti `shop_id` bilan ajratilgan |
+| Dashboard | Umumiy qarz, bugungi qarz/to'lov, qarzdorlar soni, muddati o'tgan qarzlar, oxirgi operatsiyalar |
+| Xaridorlar | Qidiruv (ism/telefon), filtr (qarzdor, muddati o'tgan, arxiv), saralash, profil, tarix |
+| Qarz yozish | Umumiy summa **yoki** mahsulotlar (nom, miqdor, birlik, narx) bilan; to'lash muddati |
+| To'lov | To'liq yoki qisman; naqd / karta / o'tkazma / boshqa; qarzdan oshib ketishga yo'l qo'yilmaydi |
+| Tuzatish | Operatsiya o'chirilmaydi — do'kon egasi sabab ko'rsatib **bekor qilish** yozuvini qo'shadi |
+| Xaridor havolasi | Xaridor maxfiy havola orqali o'z qarzi va tarixini ko'radi (login shart emas, faqat ko'rish) |
+| Chek | Har bir qarz/to'lov uchun chop etiladigan elektron chek (PDF sifatida saqlash mumkin) |
+| Hisobotlar | Kunlik/haftalik/oylik, to'lov turlari, eng katta qarzdorlar; Excel (CSV) eksport |
+| Xodimlar | Egasi sotuvchi qo'shadi, parolini tiklaydi, o'chiradi |
+| Audit | Kim, qachon, qanday amal bajargani |
+| Offline | Internet yo'qligida qarz/to'lov qurilmada saqlanadi va aloqa tiklanganda yuboriladi (takrorlanmaydi) |
+| Super admin | Barcha do'konlar, tariflar, do'konni to'xtatish, platforma statistikasi |
+
+### Rollar
+- **Super Admin** — platforma (`SUPER_ADMIN_PHONE`/`SUPER_ADMIN_PASSWORD` orqali yaratiladi).
+- **Do'kon egasi** — hammasi: hisobotlar, xodimlar, audit, bekor qilish, arxivlash, xaridor havolasi.
+- **Sotuvchi** — xaridor qo'shadi, qarz yozadi, to'lov oladi; operatsiyalar jurnalida faqat o'zinikini ko'radi.
+
+## Ishga tushirish (development)
+
+Talablar: Docker, Rust (rustup), Node 20+.
+
+```bash
+make db                      # Postgres: 127.0.0.1:5434 (qarzdaftar + qarzdaftar_test)
+cp backend/.env.example backend/.env
+make api                     # API: http://127.0.0.1:8090 (migratsiyalar avtomatik)
+cd frontend && npm install && cd ..
+make web                     # UI: http://localhost:5173
+```
+
+Super admin (dev): `+998 90 000 00 00` / `admin12345` (`backend/.env` da o'zgartiring).
+
+## Testlar
+
+```bash
+make test-backend   # 7 unit + 8 integratsion test (haqiqiy Postgres bilan)
+make lint           # clippy -D warnings + oxlint
+```
+
+Integratsion testlar quyidagilarni tekshiradi: qarz/to'lov/bekor qilish oqimi va DB darajasida
+o'zgarmaslik, offline takror yuborishda dublikat yo'qligi, 20 ta parallel to'lovda qoldiq manfiy
+bo'lmasligi, do'konlar orasidagi izolyatsiya, sotuvchi huquqlari, xaridor havolasi va muddati o'tgan
+qarzlar, refresh token rotatsiyasi, hisobot va CSV.
+
+## Production
+
+```bash
+cp deploy/.env.prod.example deploy/.env.prod   # DOMAIN, parollar, JWT_SECRET
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+```
+
+Bitta image: Rust API + tayyor frontend (`STATIC_DIR`), oldida Caddy (avtomatik HTTPS).
+
+## Arxitektura qisqacha
+
+- `backend/src/ledger.rs` — qarz/to'lov/bekor qilish yoziladigan **yagona** joy. Har bir yozuv bitta DB
+  tranzaksiyasida, xaridor qatori `FOR UPDATE` bilan qulflanadi; `customers.balance` keshi va
+  `transactions.balance_after` shu yerda yangilanadi.
+- `transactions` jadvali o'zgarmas: trigger summani o'zgartirish va o'chirishni bloklaydi.
+- Pul — `BIGINT` so'm (butun son), miqdor — `NUMERIC(12,3)`; qator summasi serverda hisoblanadi.
+- Muddati o'tgan qarz: to'lovlar eng eski qarzdan boshlab yopiladi (FIFO, `customer_unpaid_debts` view).
+- Vaqt zonasi: Asia/Tashkent ("bugun", kunlik hisobotlar).
+- Auth: Argon2id, 15 daqiqalik JWT (xotirada), 30 kunlik refresh token (httpOnly cookie, hash, rotatsiya),
+  login urinishlari cheklangan.
+
+Batafsil: [`docs/API.md`](docs/API.md), [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
