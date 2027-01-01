@@ -137,7 +137,33 @@ impl FromRequestParts<AppState> for AuthUser {
         )
         .map_err(|_| AppError::Unauthorized)?;
         let c = data.claims;
-        Ok(AuthUser { user_id: c.sub, shop_id: c.shop, role: c.role, super_admin: c.sa })
+        // The JWT alone is not enough: re-check the account, membership, role and shop status on
+        // every request, so deactivating a seller or suspending a shop takes effect immediately
+        // instead of when the (15 min) access token expires. One primary-key lookup.
+        let row: Option<(bool, bool, Option<Uuid>, Option<String>, Option<bool>)> = sqlx::query_as(
+            "SELECT u.is_active, u.is_super_admin, m.shop_id, m.role, s.is_active
+             FROM users u
+             LEFT JOIN shop_members m ON m.user_id = u.id
+             LEFT JOIN shops s ON s.id = m.shop_id
+             WHERE u.id = $1",
+        )
+        .bind(c.sub)
+        .fetch_optional(&state.db)
+        .await?;
+        let Some((user_active, super_admin, shop_id, role, shop_active)) = row else {
+            return Err(AppError::Unauthorized);
+        };
+        let role = role.as_deref().and_then(Role::parse);
+        let still_valid = user_active
+            && super_admin == c.sa
+            && shop_id == c.shop
+            && role == c.role
+            && (shop_active != Some(false) || super_admin);
+        if !still_valid {
+            // The client refreshes; the refresh path re-applies the same rules.
+            return Err(AppError::Unauthorized);
+        }
+        Ok(AuthUser { user_id: c.sub, shop_id, role, super_admin })
     }
 }
 

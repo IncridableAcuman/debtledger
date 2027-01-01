@@ -16,6 +16,12 @@ pub struct Config {
     pub telegram_api_base: String,
     /// Public site URL (e.g. https://qarzdaftar.uz), used for statement links in messages.
     pub public_url: Option<String>,
+    /// Behind a reverse proxy that sets X-Forwarded-For (Caddy): take the client IP from it.
+    pub trust_proxy: bool,
+    /// Login + registration requests allowed per client IP per 15 minutes.
+    pub auth_rate_limit_per_ip: u32,
+    /// Public statement requests allowed per client IP per minute.
+    pub public_rate_limit_per_ip: u32,
 }
 
 impl Config {
@@ -39,6 +45,18 @@ impl Config {
             telegram_bot_token: get("TELEGRAM_BOT_TOKEN"),
             telegram_api_base: get("TELEGRAM_API_BASE").unwrap_or_else(|| "https://api.telegram.org".into()),
             public_url: get("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
+            trust_proxy: get("TRUST_PROXY").map(|v| v == "true" || v == "1").unwrap_or(false),
+            auth_rate_limit_per_ip: parse_num(get("AUTH_RATE_LIMIT_PER_IP"), 30)?,
+            public_rate_limit_per_ip: parse_num(get("PUBLIC_RATE_LIMIT_PER_IP"), 120)?,
         })
+    }
+}
+
+fn parse_num(v: Option<String>, default: u32) -> Result<u32, String> {
+    match v {
+        None => Ok(default),
+        Some(s) => {
+            s.trim().parse::<u32>().ok().filter(|n| *n > 0).ok_or_else(|| format!("invalid number: {s}"))
+        }
     }
 }

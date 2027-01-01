@@ -1,6 +1,7 @@
 use crate::audit;
 use crate::auth::{self, AuthUser, Role};
 use crate::error::{AppError, AppResult};
+use crate::ratelimit::ClientIp;
 use crate::state::AppState;
 use crate::validate;
 use axum::extract::State;
@@ -107,7 +108,9 @@ async fn start_session(
     let membership = load_membership(&mut *conn, user.id).await?;
     if let Some((shop, _)) = &membership {
         if !shop.is_active && !user.is_super_admin {
-            return Err(AppError::Forbidden("Do'kon faoliyati to'xtatilgan. Administratorga murojaat qiling".into()));
+            return Err(AppError::Forbidden(
+                "Do'kon faoliyati to'xtatilgan. Administratorga murojaat qiling".into(),
+            ));
         }
     }
     let (shop, role) = match membership {
@@ -147,9 +150,11 @@ fn time_days(days: i64) -> time::Duration {
 
 async fn register(
     State(state): State<AppState>,
+    ip: ClientIp,
     jar: CookieJar,
     Json(req): Json<RegisterReq>,
 ) -> AppResult<(CookieJar, Json<SessionDto>)> {
+    ip.check(&state.auth_ip_limiter)?;
     let shop_name = validate::required(&req.shop_name, "Do'kon nomi", 120)?;
     let full_name = validate::required(&req.full_name, "Ism-familiya", 120)?;
     let phone = validate::phone(&req.phone)?;
@@ -157,10 +162,8 @@ async fn register(
     let hash = auth::hash_password(&req.password)?;
 
     let mut tx = state.db.begin().await?;
-    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM users WHERE phone = $1")
-        .bind(&phone)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let exists: Option<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM users WHERE phone = $1").bind(&phone).fetch_optional(&mut *tx).await?;
     if exists.is_some() {
         return Err(AppError::Conflict("Bu telefon raqami bilan foydalanuvchi ro'yxatdan o'tgan".into()));
     }
@@ -184,7 +187,16 @@ async fn register(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&mut tx, Some(shop_id), Some(user_id), "shop.register", "shop", Some(shop_id), json!({ "name": shop_name })).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user_id),
+        "shop.register",
+        "shop",
+        Some(shop_id),
+        json!({ "name": shop_name }),
+    )
+    .await?;
 
     let user = UserDto { id: user_id, full_name, phone, is_super_admin: false };
     let result = start_session(&state, &mut tx, jar, user).await?;
@@ -194,13 +206,17 @@ async fn register(
 
 async fn login(
     State(state): State<AppState>,
+    ip: ClientIp,
     jar: CookieJar,
     Json(req): Json<LoginReq>,
 ) -> AppResult<(CookieJar, Json<SessionDto>)> {
+    ip.check(&state.auth_ip_limiter)?;
     let invalid = || AppError::BadRequest("Telefon raqami yoki parol noto'g'ri".into());
     let phone = validate::phone(&req.phone).map_err(|_| invalid())?;
     if state.login_limiter.is_blocked(&phone) {
-        return Err(AppError::BadRequest("Juda ko'p urinish. 15 daqiqadan so'ng qayta urinib ko'ring".into()));
+        return Err(AppError::TooManyRequests(
+            "Juda ko'p urinish. 15 daqiqadan so'ng qayta urinib ko'ring".into(),
+        ));
     }
     let mut conn = state.db.acquire().await?;
     let row: Option<(Uuid, String, String, bool, bool)> = sqlx::query_as(
@@ -211,7 +227,10 @@ async fn login(
     .await?;
     let Some((id, full_name, hash, is_super_admin, is_active)) = row else {
         // Spend comparable time to avoid user enumeration by timing.
-        let _ = auth::verify_password(&req.password, "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        let _ = auth::verify_password(
+            &req.password,
+            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
         state.login_limiter.hit(&phone);
         return Err(invalid());
     };
@@ -228,17 +247,20 @@ async fn login(
 
 async fn refresh(State(state): State<AppState>, jar: CookieJar) -> AppResult<(CookieJar, Json<SessionDto>)> {
     let token = jar.get(REFRESH_COOKIE).map(|c| c.value().to_string()).ok_or(AppError::Unauthorized)?;
+    let token_hash = auth::sha256_hex(&token);
     let mut tx = state.db.begin().await?;
     // Rotation: the presented token is revoked atomically; reuse of a revoked token fails.
     let row: Option<(Uuid,)> = sqlx::query_as(
-        "UPDATE refresh_tokens SET revoked_at = now()
+        "UPDATE refresh_tokens SET revoked_at = now(), replaced_at = now()
          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
          RETURNING user_id",
     )
-    .bind(auth::sha256_hex(&token))
+    .bind(&token_hash)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((user_id,)) = row else {
+        detect_reuse(&mut tx, &token_hash).await?;
+        tx.commit().await?;
         return Err(AppError::Unauthorized);
     };
     let user: Option<(Uuid, String, String, bool, bool)> =
@@ -249,17 +271,65 @@ async fn refresh(State(state): State<AppState>, jar: CookieJar) -> AppResult<(Co
     let Some((id, full_name, phone, is_super_admin, true)) = user else {
         return Err(AppError::Unauthorized);
     };
-    let result = start_session(&state, &mut tx, jar, UserDto { id, full_name, phone, is_super_admin }).await?;
+    let result =
+        start_session(&state, &mut tx, jar, UserDto { id, full_name, phone, is_super_admin }).await?;
     tx.commit().await?;
     Ok(result)
 }
 
-async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<(CookieJar, Json<serde_json::Value>)> {
+/// Seconds during which presenting a just-rotated token is treated as a benign race (two requests
+/// refreshing at the same moment) rather than theft.
+const REUSE_GRACE_SECONDS: i32 = 30;
+
+/// A refresh token that was already rotated is being presented again. Either the legitimate client
+/// or an attacker holds a stale copy, and we cannot tell which: revoke every session of the user
+/// (OWASP refresh-token reuse detection) and record it in the audit log.
+async fn detect_reuse(conn: &mut PgConnection, token_hash: &str) -> AppResult<()> {
+    let reused: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT user_id FROM refresh_tokens
+         WHERE token_hash = $1 AND replaced_at IS NOT NULL
+           AND replaced_at < now() - make_interval(secs => $2)",
+    )
+    .bind(token_hash)
+    .bind(REUSE_GRACE_SECONDS)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((user_id,)) = reused else { return Ok(()) };
+    let revoked =
+        sqlx::query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+    let shop: Option<(Uuid,)> = sqlx::query_as("SELECT shop_id FROM shop_members WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    tracing::warn!(%user_id, revoked, "refresh token reuse detected; all sessions revoked");
+    audit::record(
+        conn,
+        shop.map(|s| s.0),
+        Some(user_id),
+        "auth.refresh_token_reuse",
+        "user",
+        Some(user_id),
+        json!({ "revoked_sessions": revoked }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn logout(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<(CookieJar, Json<serde_json::Value>)> {
     if let Some(c) = jar.get(REFRESH_COOKIE) {
-        sqlx::query("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL")
-            .bind(auth::sha256_hex(c.value()))
-            .execute(&state.db)
-            .await?;
+        sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+        )
+        .bind(auth::sha256_hex(c.value()))
+        .execute(&state.db)
+        .await?;
     }
     let removal = Cookie::build((REFRESH_COOKIE, "")).path("/api/auth").build();
     Ok((jar.remove(removal), Json(json!({ "ok": true }))))

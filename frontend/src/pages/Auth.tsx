@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useAuth } from '../lib/auth'
+import { LOGIN_NOTICE_KEY, useAuth } from '../lib/auth'
 import { Alert, Button, Field, Input } from '../components/ui'
 
 function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
@@ -44,6 +44,11 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [notice] = useState(() => {
+    const n = sessionStorage.getItem(LOGIN_NOTICE_KEY)
+    sessionStorage.removeItem(LOGIN_NOTICE_KEY)
+    return n
+  })
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -62,6 +67,7 @@ export function LoginPage() {
   return (
     <AuthShell title="Tizimga kirish" subtitle="Telefon raqamingiz va parolingizni kiriting">
       <form onSubmit={submit} className="space-y-4">
+        {notice && <Alert tone="green">{notice}</Alert>}
         <Field label="Telefon raqami">
           <Input type="tel" required autoFocus value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+998 90 123 45 67" autoComplete="username" />
         </Field>

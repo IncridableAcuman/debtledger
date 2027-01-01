@@ -24,15 +24,23 @@ export function setOnSessionLost(fn: () => void) {
   onSessionLost = fn
 }
 
+async function doRefresh() {
+  const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
+  if (!res.ok) return null
+  const data = await res.json()
+  accessToken = data.access_token
+  return data
+}
+
+/**
+ * One refresh at a time, across all open tabs. The refresh token rotates on every use and all tabs
+ * share the cookie, so two tabs refreshing concurrently would present the same (soon revoked) token.
+ * The Web Locks API serializes them; the second tab then sends the already-rotated cookie.
+ */
 export function refreshSession() {
   if (!refreshing) {
-    refreshing = fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
-      .then(async (res) => {
-        if (!res.ok) return null
-        const data = await res.json()
-        accessToken = data.access_token
-        return data
-      })
+    const run = () => doRefresh()
+    refreshing = (navigator.locks ? navigator.locks.request('qd-auth-refresh', run) : run())
       .catch(() => null)
       .finally(() => {
         refreshing = null

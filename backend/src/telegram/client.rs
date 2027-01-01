@@ -43,10 +43,7 @@ pub struct Telegram {
 
 impl Telegram {
     pub fn new(api_base: &str, token: &str, username: String) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .expect("http client");
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().expect("http client");
         Self { http, base: format!("{}/bot{}", api_base.trim_end_matches('/'), token), username }
     }
 
@@ -89,7 +86,10 @@ impl Telegram {
 
     pub async fn get_updates(&self, offset: i64, timeout_secs: u64) -> Result<Vec<Update>, TgError> {
         let v = self
-            .call("getUpdates", json!({ "offset": offset, "timeout": timeout_secs, "allowed_updates": ["message"] }))
+            .call(
+                "getUpdates",
+                json!({ "offset": offset, "timeout": timeout_secs, "allowed_updates": ["message"] }),
+            )
             .await?;
         serde_json::from_value(v).map_err(|e| TgError::Api(e.to_string()))
     }

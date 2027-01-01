@@ -273,19 +273,30 @@ pub async fn record_debt(pool: &PgPool, user: &AuthUser, input: DebtInput) -> Ap
     let note = validate::optional(input.note.as_deref(), "Izoh", 500)?;
 
     let mut tx = pool.begin().await?;
+    // Lock first, then check the idempotency key: concurrent replays of one client_id are
+    // serialized by the row lock, so the later one sees the committed row instead of a conflict.
+    let (balance, archived) = lock_customer(&mut tx, shop_id, input.customer_id).await?;
     if let Some(existing) = find_by_client_id(&mut tx, shop_id, input.client_id, input.customer_id).await? {
         return Ok(Recorded { tx: existing, created: false });
     }
-    let (balance, archived) = lock_customer(&mut tx, shop_id, input.customer_id).await?;
     if archived {
         return Err(AppError::bad("Xaridor arxivlangan"));
     }
-    let balance_after = balance
-        .checked_add(amount)
-        .ok_or_else(|| AppError::bad("Summa juda katta"))?;
+    let balance_after = balance.checked_add(amount).ok_or_else(|| AppError::bad("Summa juda katta"))?;
     let id = insert_tx(
-        &mut tx, shop_id, input.customer_id, "debt", amount, amount, balance_after, None,
-        note.as_deref(), input.due_date, None, input.client_id, user.user_id,
+        &mut tx,
+        shop_id,
+        input.customer_id,
+        "debt",
+        amount,
+        amount,
+        balance_after,
+        None,
+        note.as_deref(),
+        input.due_date,
+        None,
+        input.client_id,
+        user.user_id,
     )
     .await?;
     for (pos, item) in items.iter().enumerate() {
@@ -305,7 +316,12 @@ pub async fn record_debt(pool: &PgPool, user: &AuthUser, input: DebtInput) -> Ap
         .await?;
     }
     audit::record(
-        &mut tx, Some(shop_id), Some(user.user_id), "transaction.debt", "transaction", Some(id),
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "transaction.debt",
+        "transaction",
+        Some(id),
         json!({ "customer_id": input.customer_id, "amount": amount, "items": items.len() }),
     )
     .await?;
@@ -323,10 +339,10 @@ pub async fn record_payment(pool: &PgPool, user: &AuthUser, input: PaymentInput)
     let note = validate::optional(input.note.as_deref(), "Izoh", 500)?;
 
     let mut tx = pool.begin().await?;
+    let (balance, _) = lock_customer(&mut tx, shop_id, input.customer_id).await?;
     if let Some(existing) = find_by_client_id(&mut tx, shop_id, input.client_id, input.customer_id).await? {
         return Ok(Recorded { tx: existing, created: false });
     }
-    let (balance, _) = lock_customer(&mut tx, shop_id, input.customer_id).await?;
     if balance <= 0 {
         return Err(AppError::bad("Xaridorning qarzi yo'q"));
     }
@@ -337,12 +353,28 @@ pub async fn record_payment(pool: &PgPool, user: &AuthUser, input: PaymentInput)
     }
     let balance_after = balance - amount;
     let id = insert_tx(
-        &mut tx, shop_id, input.customer_id, "payment", amount, -amount, balance_after,
-        Some(&input.method), note.as_deref(), None, None, input.client_id, user.user_id,
+        &mut tx,
+        shop_id,
+        input.customer_id,
+        "payment",
+        amount,
+        -amount,
+        balance_after,
+        Some(&input.method),
+        note.as_deref(),
+        None,
+        None,
+        input.client_id,
+        user.user_id,
     )
     .await?;
     audit::record(
-        &mut tx, Some(shop_id), Some(user.user_id), "transaction.payment", "transaction", Some(id),
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "transaction.payment",
+        "transaction",
+        Some(id),
         json!({ "customer_id": input.customer_id, "amount": amount, "method": input.method }),
     )
     .await?;
@@ -376,16 +408,29 @@ pub async fn reverse(pool: &PgPool, user: &AuthUser, id: Uuid, reason: &str) -> 
     let (balance, _) = lock_customer(&mut tx, shop_id, customer_id).await?;
     let balance_after = balance - delta;
     let rev_id = insert_tx(
-        &mut tx, shop_id, customer_id, "reversal", amount, -delta, balance_after, None,
-        Some(&reason), None, Some(id), None, user.user_id,
+        &mut tx,
+        shop_id,
+        customer_id,
+        "reversal",
+        amount,
+        -delta,
+        balance_after,
+        None,
+        Some(&reason),
+        None,
+        Some(id),
+        None,
+        user.user_id,
     )
     .await?;
-    sqlx::query("UPDATE transactions SET reversed = TRUE WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("UPDATE transactions SET reversed = TRUE WHERE id = $1").bind(id).execute(&mut *tx).await?;
     audit::record(
-        &mut tx, Some(shop_id), Some(user.user_id), "transaction.reverse", "transaction", Some(id),
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "transaction.reverse",
+        "transaction",
+        Some(id),
         json!({ "reversal_id": rev_id, "kind": kind, "amount": amount, "reason": reason }),
     )
     .await?;

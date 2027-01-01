@@ -1,7 +1,11 @@
 # REST API
 
+Full machine-readable contract: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1, validated by `make openapi-lint`,
+which also checks it against the backend's route table). This page is the short overview.
+
 Base: `/api`. JSON. Auth: `Authorization: Bearer <access_token>`; refresh token — httpOnly cookie `qd_refresh`
-(path `/api/auth`). Errors: `{ "error": { "code": "bad_request|unauthorized|forbidden|not_found|conflict|internal", "message": "..." } }`.
+(path `/api/auth`). Errors: `{ "error": { "code": "bad_request|unauthorized|forbidden|not_found|conflict|too_many_requests|internal", "message": "..." } }`.
+Request-decoding errors (malformed JSON, missing fields) are plain text with 400/415/422.
 Money = integer so'm. Dates = `YYYY-MM-DD`, timestamps = RFC 3339 UTC.
 
 Roles: 🔓 public · 👤 any shop member · 👑 owner · 🛡 super admin
@@ -10,8 +14,8 @@ Roles: 🔓 public · 👤 any shop member · 👑 owner · 🛡 super admin
 | | Method | Path | Body / notes |
 |---|---|---|---|
 |🔓| POST | `/auth/register` | `{shop_name, full_name, phone, password}` → session; creates shop + owner |
-|🔓| POST | `/auth/login` | `{phone, password}` → session. 10 failed attempts / 15 min per phone |
-|🔓| POST | `/auth/refresh` | cookie → session (rotates refresh token) |
+|🔓| POST | `/auth/login` | `{phone, password}` → session. 10 failed attempts / 15 min per phone → 429; 30 login+register requests / 15 min per IP → 429 |
+|🔓| POST | `/auth/refresh` | cookie → session (rotates refresh token; re-presenting a rotated token after 30 s revokes all of the user's sessions) |
 |🔓| POST | `/auth/logout` | revokes refresh token |
 |👤| GET | `/auth/me` | `{user, shop, role}` |
 
@@ -47,10 +51,10 @@ Session: `{access_token, user: {id, full_name, phone, is_super_admin}, shop: {id
 |👑| GET | `/reports/export/transactions.csv?from=&to=` · `/reports/export/customers.csv` (`;`-separated, UTF-8 BOM) |
 |👑| GET/POST | `/staff` (`{full_name, phone, password}`) · DELETE `/staff/{user_id}` · POST `/staff/{user_id}/password` |
 |👑| PUT | `/shop` `{name, address?, phone?}` |
-|👤| POST | `/shop/password` `{current_password, new_password}` |
+|👤| POST | `/shop/password` `{current_password, new_password}` — revokes all of the user's sessions |
 |👑| GET | `/audit-logs?limit=&offset=` |
 |🛡| GET | `/admin/stats` · `/admin/shops` · PATCH `/admin/shops/{id}` `{is_active?, plan?}` |
-|🔓| GET | `/public/statement/{token}` — customer's read-only statement (no notes/staff names) |
+|🔓| GET | `/public/statement/{token}` — customer's read-only statement (no notes/staff names); 120 req/min per IP |
 
 ## Telegram
 |  | Method | Path | Notes |
@@ -64,3 +68,9 @@ Session: `{access_token, user: {id, full_name, phone, is_super_admin}, shop: {id
 
 Customer DTOs include `telegram_linked`; the owner's customer detail has `telegram_url`
 (`https://t.me/<bot>?start=c_<share_token>`). Bot commands: `/start`, `/balans`, `/tarix`, `/stop`.
+
+## Sessions and access checks
+
+Every authenticated request re-validates the token's user, shop membership, role and shop status in the
+database: a deactivated seller or a suspended shop gets `401` immediately (not after the 15-minute token
+lifetime). Responses under `/api` carry `Cache-Control: no-store`.

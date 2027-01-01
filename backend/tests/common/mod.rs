@@ -40,6 +40,9 @@ pub async fn state_and_pool() -> (AppState, sqlx::PgPool) {
         telegram_bot_token: None,
         telegram_api_base: String::new(),
         public_url: None,
+        trust_proxy: false,
+        auth_rate_limit_per_ip: 30,
+        public_rate_limit_per_ip: 120,
     };
     (AppState::new(pool.clone(), config), pool)
 }
@@ -87,7 +90,8 @@ pub async fn call_with_cookie(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.split(';').next().unwrap().to_string());
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+    let body = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
     Resp { status, body, set_cookie }
 }
 
@@ -116,4 +120,3 @@ pub async fn balance(app: &Router, token: &str, customer: &str) -> i64 {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     r.body["balance"].as_i64().unwrap()
 }
-

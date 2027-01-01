@@ -10,9 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/status", get(status))
-        .route("/link", post(create_link).delete(unlink))
+    Router::new().route("/status", get(status)).route("/link", post(create_link).delete(unlink))
 }
 
 #[derive(Serialize)]
@@ -58,6 +56,15 @@ async fn unlink(State(state): State<AppState>, user: AuthUser) -> AppResult<Json
         .execute(&state.db)
         .await?;
     let mut conn = state.db.acquire().await?;
-    crate::audit::record(&mut conn, user.shop_id, Some(user.user_id), "user.telegram_unlink", "user", Some(user.user_id), json!({})).await?;
+    crate::audit::record(
+        &mut conn,
+        user.shop_id,
+        Some(user.user_id),
+        "user.telegram_unlink",
+        "user",
+        Some(user.user_id),
+        json!({}),
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }

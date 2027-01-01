@@ -6,7 +6,9 @@ use tracing_subscriber::EnvFilter;
 async fn main() {
     let _ = dotenvy::dotenv();
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=info,sqlx=warn".into()))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=info,sqlx=warn".into()),
+        )
         .init();
 
     let config = Config::from_env().unwrap_or_else(|e| {
@@ -35,7 +37,7 @@ async fn main() {
     let app = qarzdaftar::app(state);
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind failed");
     tracing::info!("QarzDaftar API listening on http://{addr}");
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

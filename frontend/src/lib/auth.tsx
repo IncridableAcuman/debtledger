@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { post, refreshSession, setAccessToken, setOnSessionLost } from './api'
-import { clearOfflineData } from './offline'
+import { clearOfflineData, setQueueUser } from './offline'
 import type { Session, Shop } from './types'
 
 interface AuthState {
@@ -16,6 +16,8 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null)
 const OFFLINE_SESSION_KEY = 'qd.lastSession'
+/** One-time message shown on the login page (e.g. after a password change). */
+export const LOGIN_NOTICE_KEY = 'qd.loginNotice'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
@@ -26,6 +28,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (s?.access_token) setAccessToken(s.access_token)
     const clean = s ? { user: s.user, shop: s.shop, role: s.role } : null
     setSession(clean)
+    setQueueUser(clean?.user.id ?? null)
     if (clean) localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify(clean))
   }, [])
 
@@ -40,7 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       else if (!navigator.onLine) {
         // Offline start: reuse the last known session so queued work can still be recorded.
         const cached = localStorage.getItem(OFFLINE_SESSION_KEY)
-        if (cached) setSession(JSON.parse(cached))
+        if (cached) {
+          const s = JSON.parse(cached) as Session
+          setSession(s)
+          setQueueUser(s.user.id)
+        }
       }
       setLoading(false)
     })

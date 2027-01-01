@@ -14,48 +14,104 @@ async fn debt_payment_and_reversal_flow() {
     let c = new_customer(&app, &token, "Aliyev Sardor").await;
 
     // Debt with items: 2 kg un × 8000 + 1 yog' × 18000 + 3 kg shakar × 15000 = 79 000
-    let r = call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({
-        "customer_id": c,
-        "items": [
-            { "name": "Un", "quantity": 2, "unit": "kg", "unit_price": 8000 },
-            { "name": "Yog'", "quantity": "1", "unit": "dona", "unit_price": 18000 },
-            { "name": "Shakar", "quantity": 3, "unit": "kg", "unit_price": 15000 }
-        ]
-    }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({
+            "customer_id": c,
+            "items": [
+                { "name": "Un", "quantity": 2, "unit": "kg", "unit_price": 8000 },
+                { "name": "Yog'", "quantity": "1", "unit": "dona", "unit_price": 18000 },
+                { "name": "Shakar", "quantity": 3, "unit": "kg", "unit_price": 15000 }
+            ]
+        })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["amount"], 79000);
     assert_eq!(r.body["items"].as_array().unwrap().len(), 3);
     assert_eq!(balance(&app, &token, &c).await, 79000);
 
     // Amount that disagrees with the items is rejected.
-    let r = call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({
-        "customer_id": c, "amount": 100, "items": [{ "name": "Non", "quantity": 1, "unit_price": 4000 }]
-    }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({
+            "customer_id": c, "amount": 100, "items": [{ "name": "Non", "quantity": 1, "unit_price": 4000 }]
+        })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
     // Plain amount debt.
-    let r = call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({ "customer_id": c, "amount": 21000 }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 21000 })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["balance_after"], 100000);
 
     // Partial payment.
-    let r = call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 60000, "method": "cash" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/payment",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 60000, "method": "cash" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let payment_id = r.body["id"].as_str().unwrap().to_string();
     assert_eq!(balance(&app, &token, &c).await, 40000);
 
     // Overpayment and bad method rejected.
-    let r = call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 40001, "method": "cash" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/payment",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 40001, "method": "cash" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    let r = call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 100, "method": "bitcoin" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/payment",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 100, "method": "bitcoin" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
     // Reverse the payment: balance goes back, original flagged, can't reverse twice.
-    let r = call(&app, "POST", &format!("/api/transactions/{payment_id}/reverse"), Some(&token), Some(json!({ "reason": "Xato summa" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        &format!("/api/transactions/{payment_id}/reverse"),
+        Some(&token),
+        Some(json!({ "reason": "Xato summa" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["kind"], "reversal");
     assert_eq!(balance(&app, &token, &c).await, 100000);
-    let r = call(&app, "POST", &format!("/api/transactions/{payment_id}/reverse"), Some(&token), Some(json!({ "reason": "yana" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        &format!("/api/transactions/{payment_id}/reverse"),
+        Some(&token),
+        Some(json!({ "reason": "yana" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::CONFLICT);
 
     // History is complete (nothing deleted) and newest first.
@@ -64,9 +120,13 @@ async fn debt_payment_and_reversal_flow() {
     assert_eq!(kinds, vec!["reversal", "payment", "debt", "debt"]);
 
     // The database itself refuses to delete or rewrite ledger rows.
-    let del = sqlx::query("DELETE FROM transactions WHERE id = $1::uuid").bind(&payment_id).execute(&pool).await;
+    let del =
+        sqlx::query("DELETE FROM transactions WHERE id = $1::uuid").bind(&payment_id).execute(&pool).await;
     assert!(del.is_err());
-    let upd = sqlx::query("UPDATE transactions SET amount = 1 WHERE id = $1::uuid").bind(&payment_id).execute(&pool).await;
+    let upd = sqlx::query("UPDATE transactions SET amount = 1 WHERE id = $1::uuid")
+        .bind(&payment_id)
+        .execute(&pool)
+        .await;
     assert!(upd.is_err());
 
     // Archive only with zero balance.
@@ -94,15 +154,28 @@ async fn concurrent_payments_never_overdraw() {
     let app = app().await;
     let (token, _) = register(&app).await;
     let c = new_customer(&app, &token, "Parallel").await;
-    call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({ "customer_id": c, "amount": 10000 }))).await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 10000 })),
+    )
+    .await;
 
     let mut handles = vec![];
     for _ in 0..20 {
         let (app, token, c) = (app.clone(), token.clone(), c.clone());
         handles.push(tokio::spawn(async move {
-            call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 1000, "method": "cash" })))
-                .await
-                .status
+            call(
+                &app,
+                "POST",
+                "/api/transactions/payment",
+                Some(&token),
+                Some(json!({ "customer_id": c, "amount": 1000, "method": "cash" })),
+            )
+            .await
+            .status
         }));
     }
     let mut ok = 0;
@@ -122,8 +195,18 @@ async fn shops_are_isolated() {
     let (b, _) = register(&app).await;
     let c = new_customer(&app, &a, "A xaridori").await;
 
-    assert_eq!(call(&app, "GET", &format!("/api/customers/{c}"), Some(&b), None).await.status, StatusCode::NOT_FOUND);
-    let r = call(&app, "POST", "/api/transactions/debt", Some(&b), Some(json!({ "customer_id": c, "amount": 1000 }))).await;
+    assert_eq!(
+        call(&app, "GET", &format!("/api/customers/{c}"), Some(&b), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&b),
+        Some(json!({ "customer_id": c, "amount": 1000 })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     let r = call(&app, "GET", "/api/customers", Some(&b), None).await;
     assert_eq!(r.body["total"], 0);
@@ -136,26 +219,65 @@ async fn seller_permissions() {
     let app = app().await;
     let (owner, _) = register(&app).await;
     let seller_phone = random_phone();
-    let r = call(&app, "POST", "/api/staff", Some(&owner), Some(json!({ "full_name": "Sotuvchi", "phone": seller_phone, "password": "sotuvchi123" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/staff",
+        Some(&owner),
+        Some(json!({ "full_name": "Sotuvchi", "phone": seller_phone, "password": "sotuvchi123" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let seller_id = r.body["user_id"].as_str().unwrap().to_string();
 
-    let r = call(&app, "POST", "/api/auth/login", None, Some(json!({ "phone": seller_phone, "password": "sotuvchi123" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({ "phone": seller_phone, "password": "sotuvchi123" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["role"], "seller");
     let seller = r.body["access_token"].as_str().unwrap().to_string();
 
     let c = new_customer(&app, &seller, "Sotuvchi qo'shgan").await;
-    let r = call(&app, "POST", "/api/transactions/debt", Some(&seller), Some(json!({ "customer_id": c, "amount": 5000 }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&seller),
+        Some(json!({ "customer_id": c, "amount": 5000 })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK);
     let tx = r.body["id"].as_str().unwrap().to_string();
-    call(&app, "POST", "/api/transactions/debt", Some(&owner), Some(json!({ "customer_id": c, "amount": 7000 }))).await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&owner),
+        Some(json!({ "customer_id": c, "amount": 7000 })),
+    )
+    .await;
 
     // Seller cannot reverse, see reports, staff or audit.
-    let r = call(&app, "POST", &format!("/api/transactions/{tx}/reverse"), Some(&seller), Some(json!({ "reason": "x" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        &format!("/api/transactions/{tx}/reverse"),
+        Some(&seller),
+        Some(json!({ "reason": "x" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     for path in ["/api/reports/summary", "/api/staff", "/api/audit-logs", "/api/admin/shops"] {
-        assert_eq!(call(&app, "GET", path, Some(&seller), None).await.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(
+            call(&app, "GET", path, Some(&seller), None).await.status,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
     }
     // Seller's journal shows only their own operations; owner sees both.
     let r = call(&app, "GET", "/api/transactions", Some(&seller), None).await;
@@ -169,7 +291,14 @@ async fn seller_permissions() {
     // Deactivated seller cannot log in.
     let r = call(&app, "DELETE", &format!("/api/staff/{seller_id}"), Some(&owner), None).await;
     assert_eq!(r.status, StatusCode::OK);
-    let r = call(&app, "POST", "/api/auth/login", None, Some(json!({ "phone": seller_phone, "password": "sotuvchi123" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({ "phone": seller_phone, "password": "sotuvchi123" })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
@@ -178,10 +307,18 @@ async fn public_statement_and_overdue() {
     let app = app().await;
     let (token, _) = register(&app).await;
     let c = new_customer(&app, &token, "Muddatli").await;
-    let yesterday = (chrono::Utc::now() + chrono::Duration::hours(5) - chrono::Duration::days(1)).date_naive();
-    let r = call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({
-        "customer_id": c, "amount": 30000, "due_date": yesterday, "note": "ichki izoh"
-    }))).await;
+    let yesterday =
+        (chrono::Utc::now() + chrono::Duration::hours(5) - chrono::Duration::days(1)).date_naive();
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({
+            "customer_id": c, "amount": 30000, "due_date": yesterday, "note": "ichki izoh"
+        })),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
     let r = call(&app, "GET", "/api/dashboard", Some(&token), None).await;
@@ -205,7 +342,14 @@ async fn public_statement_and_overdue() {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 
     // Pay it off -> no longer overdue.
-    call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 30000, "method": "card" }))).await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/payment",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 30000, "method": "card" })),
+    )
+    .await;
     let r = call(&app, "GET", "/api/dashboard", Some(&token), None).await;
     assert_eq!(r.body["stats"]["overdue_count"], 0);
 }
@@ -230,8 +374,22 @@ async fn reports_and_csv() {
     let app = app().await;
     let (token, _) = register(&app).await;
     let c = new_customer(&app, &token, "Hisobot; \"xaridor\"").await;
-    call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({ "customer_id": c, "amount": 80000 }))).await;
-    call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 30000, "method": "card" }))).await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 80000 })),
+    )
+    .await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/payment",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 30000, "method": "card" })),
+    )
+    .await;
 
     let r = call(&app, "GET", "/api/reports/summary?group=month", Some(&token), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);

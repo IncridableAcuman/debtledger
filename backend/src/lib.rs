@@ -12,7 +12,7 @@ pub mod state;
 pub mod telegram;
 pub mod validate;
 
-use axum::http::{header, HeaderValue, Method};
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::routing::get;
 use axum::{Json, Router};
 use sqlx::postgres::PgPoolOptions;
@@ -48,6 +48,11 @@ pub async fn seed_super_admin(pool: &PgPool, phone: &str, password: &str) -> Res
     Ok(())
 }
 
+/// Content-Security-Policy for the SPA and the API. Everything is same-origin; inline `style`
+/// attributes are used by a couple of components (progress bars), scripts are never inline.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+    connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 pub fn app(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(|| async { Json(serde_json::json!({ "status": "ok" })) }))
@@ -61,7 +66,12 @@ pub fn app(state: AppState) -> Router {
         .nest("/audit-logs", routes::audit_logs::router())
         .nest("/admin", routes::admin::router())
         .nest("/telegram", routes::telegram::router())
-        .nest("/public", routes::public::router());
+        .nest("/public", routes::public::router())
+        // Financial data must not be stored by browsers or intermediate caches.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ));
 
     let origins: Vec<HeaderValue> = state.config.cors_origins.iter().filter_map(|o| o.parse().ok()).collect();
     let cors = CorsLayer::new()
@@ -76,9 +86,23 @@ pub fn app(state: AppState) -> Router {
         router = router.fallback_service(ServeDir::new(&dir).not_found_service(ServeFile::new(index)));
     }
     router
-        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
         .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
-        .layer(SetResponseHeaderLayer::overriding(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

@@ -55,17 +55,29 @@ Super admin (dev): `+998 90 000 00 00` / `admin12345` (`backend/.env` da o'zgart
 Bot long polling bilan ishlaydi — ochiq IP yoki webhook kerak emas. Xabarlar faqat xaridor o'zi «Start» bosgandan
 keyin yuboriladi; `/stop` yoki botni bloklash ulanishni uzadi. Guruh chatlariga hech narsa yuborilmaydi.
 
-## Testlar
+## Testlar va tekshiruvlar
 
 ```bash
-make test-backend   # 9 unit + 11 integratsion test (haqiqiy Postgres; Telegram — mock server bilan)
-make lint           # clippy -D warnings + oxlint
+make test-backend   # 11 unit + 20 integratsion test (haqiqiy Postgres; Telegram — mock server bilan)
+make test-e2e       # 21 ta Playwright E2E (brauzer + haqiqiy API + alohida qarzdaftar_e2e bazasi)
+make lint           # rustfmt --check + clippy -D warnings + oxlint + e2e typecheck
+make openapi-lint   # docs/openapi.yaml validatsiyasi + backend marshrutlari bilan moslik
+make check          # yuqoridagilarning hammasi (CI'dagi kabi, Docker'dan tashqari)
 ```
 
-Integratsion testlar quyidagilarni tekshiradi: qarz/to'lov/bekor qilish oqimi va DB darajasida
-o'zgarmaslik, offline takror yuborishda dublikat yo'qligi, 20 ta parallel to'lovda qoldiq manfiy
-bo'lmasligi, do'konlar orasidagi izolyatsiya, sotuvchi huquqlari, xaridor havolasi va muddati o'tgan
-qarzlar, refresh token rotatsiyasi, hisobot va CSV.
+Integratsion testlar: qarz/to'lov/bekor qilish oqimi va DB darajasida o'zgarmaslik, offline takror
+yuborishda (shu jumladan parallel) dublikat yo'qligi, 20 ta parallel to'lovda qoldiq manfiy bo'lmasligi,
+do'konlar izolyatsiyasi, sotuvchi huquqlari, xaridor havolasi, muddati o'tgan qarzlar, refresh token
+rotatsiyasi va qayta ishlatishni aniqlash, o'chirilgan sotuvchi/to'xtatilgan do'kon tokenlari, IP bo'yicha
+cheklovlar, xavfsizlik sarlavhalari, hisobot va CSV.
+
+E2E (`frontend/e2e`): kirish/chiqish, xaridor qo'shish/qidirish/arxivlash, summa va mahsulotli qarz,
+qisman va ortiqcha to'lov, tarix, bekor qilish, hisobot, CSV, xodim huquqlari, faqat egasi sahifalari,
+sotuvchi cheklovlari, ochiq hisob varag'i, offline yozish, avtomatik sinxronlash, dublikatdan himoya,
+sessiya tugaganda navbat saqlanishi. API o'zi tayyor frontend build'ini beradi (productiondagi kabi).
+
+CI (`.github/workflows/ci.yml`, push `main` va PR): fmt/clippy/unit → Postgres bilan integratsion testlar
+→ frontend lint/build → Playwright → Docker image va compose validatsiyasi; parallel ravishda OpenAPI.
 
 ## Production
 
@@ -76,6 +88,9 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up 
 
 Bitta image: Rust API + tayyor frontend (`STATIC_DIR`), oldida Caddy (avtomatik HTTPS).
 
+Zaxira nusxa: `BACKUP_COMPOSE_FILE=deploy/docker-compose.prod.yml make backup`, tiklashni tekshirish:
+`make restore-verify` — batafsil [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md).
+
 ## Arxitektura qisqacha
 
 - `backend/src/ledger.rs` — qarz/to'lov/bekor qilish yoziladigan **yagona** joy. Har bir yozuv bitta DB
@@ -85,7 +100,11 @@ Bitta image: Rust API + tayyor frontend (`STATIC_DIR`), oldida Caddy (avtomatik 
 - Pul — `BIGINT` so'm (butun son), miqdor — `NUMERIC(12,3)`; qator summasi serverda hisoblanadi.
 - Muddati o'tgan qarz: to'lovlar eng eski qarzdan boshlab yopiladi (FIFO, `customer_unpaid_debts` view).
 - Vaqt zonasi: Asia/Tashkent ("bugun", kunlik hisobotlar).
-- Auth: Argon2id, 15 daqiqalik JWT (xotirada), 30 kunlik refresh token (httpOnly cookie, hash, rotatsiya),
-  login urinishlari cheklangan.
+- Auth: Argon2id, 15 daqiqalik JWT (xotirada; har so'rovda foydalanuvchi/do'kon holati DB'da qayta
+  tekshiriladi), 30 kunlik refresh token (httpOnly cookie, hash, rotatsiya, qayta ishlatilsa barcha seanslar
+  yopiladi), login/ro'yxatdan o'tish va ochiq havola IP bo'yicha cheklangan. Xavfsizlik tahlili:
+  [`docs/SECURITY.md`](docs/SECURITY.md).
 
-Batafsil: [`docs/API.md`](docs/API.md), [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Batafsil: [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.1), [`docs/API.md`](docs/API.md),
+[`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
+[`docs/SECURITY.md`](docs/SECURITY.md), [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md).

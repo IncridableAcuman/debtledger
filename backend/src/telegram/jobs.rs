@@ -85,7 +85,12 @@ pub async fn run_reminders(state: &AppState) -> Result<usize, sqlx::Error> {
     .await?;
     let mut sent = 0;
     for r in &rows {
-        let target = Target { shop_id: Some(r.shop_id), customer_id: Some(r.customer_id), user_id: None, chat_id: r.chat_id };
+        let target = Target {
+            shop_id: Some(r.shop_id),
+            customer_id: Some(r.customer_id),
+            user_id: None,
+            chat_id: r.chat_id,
+        };
         if deliver(state, &target, "reminder", &reminder_text(state, r)).await.is_ok() {
             sent += 1;
         }
@@ -151,7 +156,12 @@ pub async fn run_daily_summaries(state: &AppState) -> Result<usize, sqlx::Error>
         if r.overdue_count > 0 {
             text.push_str(&format!("\n⏰ Muddati o'tgan xaridorlar: <b>{} ta</b>", r.overdue_count));
         }
-        let target = Target { shop_id: Some(r.shop_id), customer_id: None, user_id: Some(r.user_id), chat_id: r.chat_id };
+        let target = Target {
+            shop_id: Some(r.shop_id),
+            customer_id: None,
+            user_id: Some(r.user_id),
+            chat_id: r.chat_id,
+        };
         if deliver(state, &target, "daily_summary", &text).await.is_ok() {
             sent += 1;
         }

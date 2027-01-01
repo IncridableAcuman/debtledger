@@ -15,6 +15,12 @@
 | D11 | 2027-01-01 | Telegram: bitta platforma boti, xaridor **o'zi Start bosib** ulanadi | Rozilik (opt-in) shart; `/stop` va bloklash uzadi. Havola = `c_<share_token>`, shuning uchun havolani yangilash eski Telegram havolasini ham bekor qiladi |
 | D12 | 2027-01-01 | Long polling (webhook emas) | Ochiq URL shart emas; bitta server nusxasi uchun. Bir nechta replika bo'lsa — webhook'ga o'tish kerak |
 | D13 | 2027-01-01 | Avtomatik eslatma 10:00–20:00 (Toshkent), har N kunda (standart 3); qo'lda eslatma soatiga 1 marta | Spamdan himoya |
+| D14 | 2027-01-01 | Har bir autentifikatsiyalangan so'rovda foydalanuvchi, a'zolik, rol va do'kon holati DB'dan qayta tekshiriladi | O'chirilgan sotuvchi yoki to'xtatilgan do'kon 15 daqiqa kutmasdan darhol bloklanadi. Narxi — so'rov boshiga bitta PK so'rovi (SECURITY S1) |
+| D15 | 2027-01-01 | Refresh token qayta ishlatilsa (30 s dan keyin) foydalanuvchining barcha seanslari yopiladi | OWASP tavsiyasi. 30 s — ikki tab bir vaqtda yangilaganda yolg'on signalni oldini olish uchun; frontend tablar o'rtasida yangilashni Web Locks bilan navbatga qo'yadi (S2) |
+| D16 | 2027-01-01 | Cheklov oshganda **429** `too_many_requests` (login uchun avval 400 edi) | API o'zgarishi: to'g'ri HTTP semantikasi; frontend xabarni baribir ko'rsatadi, boshqa mijozlar yo'q. IP limitlari: login+ro'yxat 30/15 daq, ochiq havola 120/daq; Caddy ortida `TRUST_PROXY=true` (S3) |
+| D17 | 2027-01-01 | Parol o'zgartirilganda barcha seanslar yopiladi, foydalanuvchi qayta kiradi | Yo'qolgan qurilmani chiqarib yuborishning yagona yo'li (S4) |
+| D18 | 2027-01-01 | Ledger o'zgarmasligi barcha ustunlar va `transaction_items` ga kengaytirildi (migratsiya 0003) | Ledger modeli o'zgarmadi — faqat himoya kuchaytirildi (S7) |
+| D19 | 2027-01-01 | E2E testlar API bergan tayyor build'da, alohida `*_e2e` bazada ishlaydi; baza o'chirilmaydi | Har bir test o'z do'konini yaratadi, shuning uchun eski test ma'lumotlari zararsiz; skript faqat lokal `*_e2e` bazaga ulanadi |
 
 ## Ochiq savollar (Product Owner)
 - Tariflar: bepul/standart/pro farqi nima bo'ladi (xaridorlar soni, xodimlar soni, SMS limiti)? Hozir faqat belgi sifatida saqlanadi.

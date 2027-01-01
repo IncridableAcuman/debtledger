@@ -1,0 +1,1421 @@
+openapi: 3.1.0
+info:
+  title: QarzDaftar API
+  version: 0.1.0
+  summary: Digital debt ledger (qarz daftari) for shops.
+  description: |
+    REST API of QarzDaftar. All paths are relative to `/api`.
+
+    **Conventions**
+    - JSON in and out. Money is an integer number of so'm (no fractions). Product quantities are
+      decimals with up to 3 fraction digits and are returned as **strings** (e.g. `"1.500"`).
+    - Dates are `YYYY-MM-DD`; timestamps are RFC 3339 in UTC. "Today" and day-based filters use
+      the Asia/Tashkent time zone.
+    - User-facing error messages are in Uzbek.
+
+    **Authentication**
+    - `POST /auth/login` (or `/auth/register`) returns a short-lived (15 min) JWT access token in the
+      body and sets a 30-day refresh token as an httpOnly, `SameSite=Strict` cookie `qd_refresh`
+      scoped to `/api/auth` (`Secure` when `COOKIE_SECURE=true`).
+    - Send the access token as `Authorization: Bearer <token>`.
+    - `POST /auth/refresh` rotates the refresh token: the presented token is revoked and a new one
+      is set. Presenting an already-rotated token again (outside a short grace period) is treated as
+      token theft and revokes every session of that user.
+    - Every authenticated request re-checks the user, their shop membership/role and the shop's
+      status in the database, so a deactivated seller or suspended shop is locked out immediately
+      (401) even before the access token expires.
+
+    **Roles** (see `x-roles` on each operation)
+    - `public` — no authentication.
+    - `member` — any logged-in member of a shop (owner or seller).
+    - `owner` — shop owner only; sellers get `403`.
+    - `any` — any authenticated user, with or without a shop.
+    - `super_admin` — platform administrator.
+
+    Every query is scoped to the caller's shop taken from the token; objects of other shops are
+    reported as `404`.
+
+    **Errors**
+    Errors produced by the application have the body `{"error": {"code", "message"}}` (schema
+    `Error`). Errors produced by the framework while decoding the request (malformed JSON, missing
+    or wrongly-typed fields, invalid UUID in a path, invalid query parameter) are returned as
+    `text/plain` with status `400`, `415` or `422`.
+    Unexpected failures return `500` with code `internal` (details are only logged).
+servers:
+  - url: /api
+    description: Same origin as the web app
+
+tags:
+  - name: system
+    description: Health check
+  - name: auth
+    description: Login, registration, session refresh
+  - name: shop
+    description: Shop profile and settings
+  - name: customers
+    description: Customers (qarzdorlar)
+  - name: ledger
+    description: Debts, payments and reversals. Ledger rows are immutable.
+  - name: dashboard
+    description: Home screen totals
+  - name: reports
+    description: Owner reports and CSV export
+  - name: staff
+    description: Sellers managed by the owner
+  - name: audit
+    description: Audit journal
+  - name: admin
+    description: Platform super-admin
+  - name: telegram
+    description: Telegram bot integration
+  - name: public
+    description: Customer-facing read-only statement
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: qd_refresh
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      description: Page size (clamped to 1–500).
+      schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+    Offset:
+      name: offset
+      in: query
+      description: Number of rows to skip (negative values are treated as 0).
+      schema: { type: integer, minimum: 0, default: 0 }
+    From:
+      name: from
+      in: query
+      description: Start date (inclusive, Asia/Tashkent).
+      schema: { type: string, format: date }
+    To:
+      name: to
+      in: query
+      description: End date (inclusive, Asia/Tashkent).
+      schema: { type: string, format: date }
+
+  headers:
+    SetRefreshCookie:
+      description: '`qd_refresh=<token>; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=2592000` (+ `Secure` in production)'
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Validation or business-rule error (message explains which).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: bad_request, message: "Summa musbat bo'lishi kerak" } }
+    DecodeError:
+      description: The request body could not be decoded (missing/wrongly typed field).
+      content:
+        text/plain:
+          schema: { type: string }
+    Unauthorized:
+      description: Missing, invalid or expired access token, or the account/shop is no longer active.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: unauthorized, message: Avtorizatsiya talab qilinadi } }
+    Forbidden:
+      description: Authenticated but not allowed (wrong role, no shop, or suspended shop at login).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: forbidden, message: "Bu amal faqat do'kon egasi uchun" } }
+    NotFound:
+      description: Object does not exist in the caller's shop.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: not_found, message: Xaridor topilmadi } }
+    Conflict:
+      description: Uniqueness conflict or state conflict.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Rate limit exceeded; retry later.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: too_many_requests, message: "Juda ko'p urinish. 15 daqiqadan so'ng qayta urinib ko'ring" } }
+    Ok:
+      description: Done.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok]
+            properties:
+              ok: { type: boolean, const: true }
+    Session:
+      description: Session started. The refresh cookie is set.
+      headers:
+        Set-Cookie: { $ref: '#/components/headers/SetRefreshCookie' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Session' }
+    CustomerDetail:
+      description: The customer.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CustomerDetail' }
+    Transaction:
+      description: The ledger row.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Transaction' }
+    Shop:
+      description: The shop.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Shop' }
+    Csv:
+      description: Semicolon-separated CSV, UTF-8 with BOM (opens in Excel).
+      headers:
+        Content-Disposition:
+          schema: { type: string }
+          description: '`attachment; filename="..."`'
+      content:
+        text/csv:
+          schema: { type: string }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [bad_request, unauthorized, forbidden, not_found, conflict, too_many_requests, internal]
+            message: { type: string, description: User-facing message (Uzbek). }
+    Money:
+      type: integer
+      format: int64
+      description: Whole so'm.
+    Phone:
+      type: string
+      description: |
+        Uzbek phone number. Input accepts `+998 90 123 45 67`, `998901234567` or `901234567`;
+        it is stored and returned normalised as `998XXXXXXXXX`.
+      examples: ['998901234567']
+    Role:
+      type: string
+      enum: [owner, seller]
+    PaymentMethod:
+      type: string
+      enum: [cash, card, transfer, other]
+    TxKind:
+      type: string
+      enum: [debt, payment, reversal]
+    User:
+      type: object
+      required: [id, full_name, phone, is_super_admin]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        phone: { $ref: '#/components/schemas/Phone' }
+        is_super_admin: { type: boolean }
+    Shop:
+      type: object
+      required: [id, name, address, phone, plan, is_active, tg_notify_transactions, tg_reminders_enabled, tg_reminder_days, tg_daily_summary]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        plan: { type: string, enum: [free, standard, pro] }
+        is_active: { type: boolean }
+        tg_notify_transactions: { type: boolean }
+        tg_reminders_enabled: { type: boolean }
+        tg_reminder_days: { type: integer, minimum: 1, maximum: 30 }
+        tg_daily_summary: { type: boolean }
+    Me:
+      type: object
+      required: [user, shop, role]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        shop:
+          oneOf:
+            - { $ref: '#/components/schemas/Shop' }
+            - { type: 'null' }
+        role:
+          oneOf:
+            - { $ref: '#/components/schemas/Role' }
+            - { type: 'null' }
+    Session:
+      allOf:
+        - { $ref: '#/components/schemas/Me' }
+        - type: object
+          required: [access_token]
+          properties:
+            access_token: { type: string, description: 'JWT (HS256), valid 15 minutes.' }
+    RegisterRequest:
+      type: object
+      required: [shop_name, full_name, phone, password]
+      properties:
+        shop_name: { type: string, minLength: 1, maxLength: 120 }
+        full_name: { type: string, minLength: 1, maxLength: 120 }
+        phone: { $ref: '#/components/schemas/Phone' }
+        password: { type: string, minLength: 8, maxLength: 128 }
+    LoginRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone: { $ref: '#/components/schemas/Phone' }
+        password: { type: string }
+    ShopInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        address: { type: [string, 'null'], maxLength: 250 }
+        phone:
+          oneOf:
+            - { $ref: '#/components/schemas/Phone' }
+            - { type: 'null' }
+    TelegramSettings:
+      type: object
+      required: [notify_transactions, reminders_enabled, reminder_days, daily_summary]
+      properties:
+        notify_transactions: { type: boolean }
+        reminders_enabled: { type: boolean }
+        reminder_days: { type: integer, minimum: 1, maximum: 30 }
+        daily_summary: { type: boolean }
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string }
+        new_password: { type: string, minLength: 8, maxLength: 128 }
+    CustomerInput:
+      type: object
+      required: [full_name]
+      properties:
+        full_name: { type: string, minLength: 1, maxLength: 120 }
+        phone:
+          description: Unique within the shop.
+          oneOf:
+            - { $ref: '#/components/schemas/Phone' }
+            - { type: 'null' }
+        address: { type: [string, 'null'], maxLength: 250 }
+        note: { type: [string, 'null'], maxLength: 500, description: Internal note (never shown publicly). }
+    Customer:
+      type: object
+      required: [id, full_name, phone, address, note, balance, archived, overdue, telegram_linked, oldest_due_date, last_activity, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        phone: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
+        note: { type: [string, 'null'] }
+        balance:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: Current balance. Positive = customer owes the shop. Can be negative only after a debt reversal.
+        archived: { type: boolean }
+        overdue: { type: boolean, description: Some unpaid debt (FIFO allocation) is past its due date. }
+        telegram_linked: { type: boolean }
+        oldest_due_date: { type: [string, 'null'], format: date }
+        last_activity: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+    CustomerDetail:
+      allOf:
+        - { $ref: '#/components/schemas/Customer' }
+        - type: object
+          required: [share_token, telegram_url, total_debt, total_paid]
+          properties:
+            share_token:
+              type: [string, 'null']
+              description: Public statement token (`/s/{token}`). Owner only; `null` for sellers.
+            telegram_url:
+              type: [string, 'null']
+              format: uri
+              description: Bot deep link for the customer. Owner only and only when the bot is configured.
+            total_debt: { $ref: '#/components/schemas/Money' }
+            total_paid: { $ref: '#/components/schemas/Money' }
+    CustomerPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Customer' }
+        total: { type: integer, description: Total rows matching the filter (ignores limit/offset). }
+    Quantity:
+      description: Decimal quantity, > 0 and ≤ 1 000 000, rounded to 3 fraction digits. Accepted as string or number.
+      oneOf:
+        - { type: string, pattern: '^\d+(\.\d+)?$' }
+        - { type: number, exclusiveMinimum: 0 }
+    ItemInput:
+      type: object
+      required: [name, quantity, unit_price]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        quantity: { $ref: '#/components/schemas/Quantity' }
+        unit: { type: [string, 'null'], maxLength: 20 }
+        unit_price:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000000
+    Item:
+      type: object
+      required: [id, name, quantity, unit, unit_price, total]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        quantity: { type: string, description: 'Decimal as string, e.g. "1.500".' }
+        unit: { type: [string, 'null'] }
+        unit_price: { $ref: '#/components/schemas/Money' }
+        total:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: quantity × unit_price rounded half away from zero (computed by the server).
+    DebtRequest:
+      type: object
+      required: [customer_id]
+      description: |
+        Either `amount` or `items` is required. With items the amount is their computed sum; if
+        `amount` is also sent it must equal that sum. The customer must not be archived.
+      properties:
+        customer_id: { type: string, format: uuid }
+        amount:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 10000000000
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ItemInput' }
+        note: { type: [string, 'null'], maxLength: 500 }
+        due_date: { type: [string, 'null'], format: date }
+        client_id:
+          type: [string, 'null']
+          format: uuid
+          description: Idempotency key. Re-sending the same key for the same customer returns the original row (no duplicate).
+    PaymentRequest:
+      type: object
+      required: [customer_id, amount, method]
+      description: The amount must not exceed the customer's current balance (no advance payments).
+      properties:
+        customer_id: { type: string, format: uuid }
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 10000000000
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        note: { type: [string, 'null'], maxLength: 500 }
+        client_id:
+          type: [string, 'null']
+          format: uuid
+          description: Idempotency key (see DebtRequest.client_id).
+    ReverseRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    Transaction:
+      type: object
+      required: [id, customer_id, customer_name, kind, amount, delta, balance_after, payment_method, note, due_date, reverses_id, reversed, client_id, created_by, created_by_name, created_at, items]
+      properties:
+        id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        customer_name: { type: string }
+        kind: { $ref: '#/components/schemas/TxKind' }
+        amount:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: Always positive.
+        delta:
+          type: integer
+          format: int64
+          description: Signed effect on the balance (debt +, payment −, reversal = −original delta).
+        balance_after: { type: integer, format: int64 }
+        payment_method:
+          oneOf:
+            - { $ref: '#/components/schemas/PaymentMethod' }
+            - { type: 'null' }
+        note: { type: [string, 'null'], description: 'Note, or the reason for a reversal.' }
+        due_date: { type: [string, 'null'], format: date }
+        reverses_id: { type: [string, 'null'], format: uuid, description: 'For reversals, the reversed row.' }
+        reversed: { type: boolean, description: This row has been reversed. }
+        client_id: { type: [string, 'null'], format: uuid }
+        created_by: { type: string, format: uuid }
+        created_by_name: { type: string }
+        created_at: { type: string, format: date-time }
+        items:
+          type: array
+          description: Product lines (debts only; empty otherwise).
+          items: { $ref: '#/components/schemas/Item' }
+    TransactionPage:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Transaction' }
+        total: { type: integer }
+    DashboardStats:
+      type: object
+      required: [total_debt, today_debt, today_paid, customers_total, debtors_count, overdue_count, overdue_amount]
+      properties:
+        total_debt: { $ref: '#/components/schemas/Money' }
+        today_debt: { $ref: '#/components/schemas/Money' }
+        today_paid: { $ref: '#/components/schemas/Money' }
+        customers_total: { type: integer }
+        debtors_count: { type: integer }
+        overdue_count: { type: integer }
+        overdue_amount: { $ref: '#/components/schemas/Money' }
+    Dashboard:
+      type: object
+      required: [stats, recent]
+      properties:
+        stats: { $ref: '#/components/schemas/DashboardStats' }
+        recent:
+          type: array
+          maxItems: 10
+          description: Latest operations (sellers see only their own).
+          items: { $ref: '#/components/schemas/Transaction' }
+    ReportSummary:
+      type: object
+      required: [from, to, group, rows, total_debt, total_paid, by_method, top_debtors]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        group: { type: string, enum: [day, week, month] }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [period, debt, paid, debt_count, payment_count]
+            properties:
+              period: { type: string, format: date, description: First day of the period. }
+              debt: { $ref: '#/components/schemas/Money' }
+              paid: { $ref: '#/components/schemas/Money' }
+              debt_count: { type: integer }
+              payment_count: { type: integer }
+        total_debt: { $ref: '#/components/schemas/Money' }
+        total_paid: { $ref: '#/components/schemas/Money' }
+        by_method:
+          type: array
+          items:
+            type: object
+            required: [method, amount]
+            properties:
+              method: { $ref: '#/components/schemas/PaymentMethod' }
+              amount: { $ref: '#/components/schemas/Money' }
+        top_debtors:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [id, full_name, phone, balance]
+            properties:
+              id: { type: string, format: uuid }
+              full_name: { type: string }
+              phone: { type: [string, 'null'] }
+              balance: { $ref: '#/components/schemas/Money' }
+    StaffMember:
+      type: object
+      required: [user_id, full_name, phone, role, is_active, created_at, operations_count]
+      properties:
+        user_id: { type: string, format: uuid }
+        full_name: { type: string }
+        phone: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        operations_count: { type: integer }
+    StaffCreate:
+      type: object
+      required: [full_name, phone, password]
+      properties:
+        full_name: { type: string, minLength: 1, maxLength: 120 }
+        phone: { $ref: '#/components/schemas/Phone' }
+        password: { type: string, minLength: 8, maxLength: 128 }
+    AuditEntry:
+      type: object
+      required: [id, user_id, user_name, action, entity, entity_id, details, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: [string, 'null'], format: uuid }
+        user_name: { type: [string, 'null'] }
+        action: { type: string, examples: [transaction.debt, customer.archive, staff.create] }
+        entity: { type: string }
+        entity_id: { type: [string, 'null'], format: uuid }
+        details: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    PlatformStats:
+      type: object
+      required: [shops, active_shops, users, customers, transactions, total_outstanding]
+      properties:
+        shops: { type: integer }
+        active_shops: { type: integer }
+        users: { type: integer }
+        customers: { type: integer }
+        transactions: { type: integer }
+        total_outstanding: { $ref: '#/components/schemas/Money' }
+    AdminShop:
+      type: object
+      required: [id, name, phone, plan, is_active, created_at, owner_name, members, customers, outstanding, last_activity]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        phone: { type: [string, 'null'] }
+        plan: { type: string, enum: [free, standard, pro] }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        owner_name: { type: [string, 'null'] }
+        members: { type: integer }
+        customers: { type: integer }
+        outstanding: { $ref: '#/components/schemas/Money' }
+        last_activity: { type: [string, 'null'], format: date-time }
+    AdminShopPatch:
+      type: object
+      properties:
+        is_active: { type: [boolean, 'null'], description: Suspending a shop also revokes its members' refresh tokens. }
+        plan: { type: [string, 'null'], enum: [free, standard, pro, null] }
+    TelegramStatus:
+      type: object
+      required: [enabled, bot_username, linked]
+      properties:
+        enabled: { type: boolean }
+        bot_username: { type: [string, 'null'] }
+        linked: { type: boolean, description: The caller's own Telegram is linked (daily summary). }
+    PublicStatement:
+      type: object
+      description: Customer-facing statement. Never contains notes, staff names, ids or the customer's phone.
+      required: [shop_name, shop_phone, customer_name, balance, entries]
+      properties:
+        shop_name: { type: string }
+        shop_phone: { type: [string, 'null'] }
+        customer_name: { type: string }
+        balance: { type: integer, format: int64 }
+        entries:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [kind, amount, delta, balance_after, payment_method, due_date, reversed, created_at, items]
+            properties:
+              kind: { $ref: '#/components/schemas/TxKind' }
+              amount: { $ref: '#/components/schemas/Money' }
+              delta: { type: integer, format: int64 }
+              balance_after: { type: integer, format: int64 }
+              payment_method:
+                oneOf:
+                  - { $ref: '#/components/schemas/PaymentMethod' }
+                  - { type: 'null' }
+              due_date: { type: [string, 'null'], format: date }
+              reversed: { type: boolean }
+              created_at: { type: string, format: date-time }
+              items:
+                type: array
+                items:
+                  type: object
+                  required: [name, quantity, unit, unit_price, total]
+                  properties:
+                    name: { type: string }
+                    quantity: { type: string }
+                    unit: { type: [string, 'null'] }
+                    unit_price: { $ref: '#/components/schemas/Money' }
+                    total: { $ref: '#/components/schemas/Money' }
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: health
+      summary: Liveness check
+      security: []
+      x-roles: [public]
+      responses:
+        '200':
+          description: The API is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Register a new shop and its owner
+      description: Creates the user, the shop and the owner membership in one transaction and starts a session.
+      security: []
+      x-roles: [public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: The phone number is already registered.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with phone and password
+      description: |
+        Wrong phone or password both return the same `400`. After 10 failed attempts for a phone
+        number within 15 minutes, or too many attempts from one IP address, further attempts are
+        refused with `429`.
+      security: []
+      x-roles: [public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: The account is blocked or the shop is suspended.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refresh
+      summary: Rotate the refresh token and get a new access token
+      security:
+        - refreshCookie: []
+      x-roles: [public]
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: The shop is suspended.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Revoke the refresh token and clear the cookie
+      security:
+        - refreshCookie: []
+        - {}
+      x-roles: [public]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: me
+      summary: Current user, shop and role
+      x-roles: [any]
+      responses:
+        '200':
+          description: Current session info.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /shop:
+    put:
+      tags: [shop]
+      operationId: updateShop
+      summary: Update shop profile
+      x-roles: [owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShopInput' }
+      responses:
+        '200': { $ref: '#/components/responses/Shop' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /shop/telegram:
+    put:
+      tags: [shop, telegram]
+      operationId: updateShopTelegram
+      summary: Telegram notification settings of the shop
+      x-roles: [owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramSettings' }
+      responses:
+        '200': { $ref: '#/components/responses/Shop' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /shop/password:
+    post:
+      tags: [shop, auth]
+      operationId: changePassword
+      summary: Change own password
+      description: Revokes all of the caller's refresh tokens, so every device (including this one) must log in again.
+      x-roles: [any]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChange' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /customers:
+    get:
+      tags: [customers]
+      operationId: listCustomers
+      summary: List/search customers
+      x-roles: [member]
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive name search; if it contains ≥ 3 digits it also matches the phone.
+          schema: { type: string }
+        - name: filter
+          in: query
+          schema: { type: string, enum: [all, debtors, overdue, archived], default: all }
+          description: '`all` = not archived.'
+        - name: sort
+          in: query
+          schema: { type: string, enum: [recent, balance_desc, balance_asc, name], default: recent }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: One page of customers.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [customers]
+      operationId: createCustomer
+      summary: Create a customer
+      x-roles: [member]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: A customer with this phone already exists in the shop.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /customers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [customers]
+      operationId: getCustomer
+      summary: Customer details with totals
+      x-roles: [member]
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [customers]
+      operationId: updateCustomer
+      summary: Update a customer
+      description: Full replacement of the editable fields (same body as create).
+      x-roles: [member]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /customers/{id}/transactions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [customers, ledger]
+      operationId: customerHistory
+      summary: Full ledger history of a customer (newest first, max 1000)
+      x-roles: [member]
+      responses:
+        '200':
+          description: Ledger rows with product lines.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Transaction' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /customers/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [customers]
+      operationId: archiveCustomer
+      summary: Archive a customer (balance must be 0)
+      x-roles: [owner]
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [customers]
+      operationId: restoreCustomer
+      summary: Restore an archived customer
+      x-roles: [owner]
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/share-token:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [customers, public]
+      operationId: rotateShareToken
+      summary: Regenerate the public statement link
+      description: The old link (and the old Telegram deep link) stop working immediately.
+      x-roles: [owner]
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/telegram:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [customers, telegram]
+      operationId: unlinkCustomerTelegram
+      summary: Disconnect the customer's Telegram
+      x-roles: [owner]
+      responses:
+        '200': { $ref: '#/components/responses/CustomerDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/telegram/remind:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [customers, telegram]
+      operationId: remindCustomer
+      summary: Send a payment reminder to the customer's Telegram now
+      description: |
+        Requires the bot to be configured, the customer to be linked and to have a positive
+        balance. At most one reminder per customer per hour.
+      x-roles: [member]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /transactions:
+    get:
+      tags: [ledger]
+      operationId: listTransactions
+      summary: Operations journal
+      description: Sellers only ever see operations they recorded (`created_by` is forced to themselves).
+      x-roles: [member]
+      parameters:
+        - name: kind
+          in: query
+          schema: { $ref: '#/components/schemas/TxKind' }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: created_by
+          in: query
+          description: Filter by staff member (owner only; ignored for sellers).
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: One page of operations, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransactionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /transactions/debt:
+    post:
+      tags: [ledger]
+      operationId: recordDebt
+      summary: Record a debt (amount or product lines)
+      x-roles: [member]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DebtRequest' }
+            examples:
+              amount:
+                value: { customer_id: 3f1c2a7e-8d4b-4f0a-9c1e-2b5d6e7f8a90, amount: 79000, due_date: '2027-01-15', client_id: 0b6e1d2c-3a4f-4b5c-8d9e-0f1a2b3c4d5e }
+              items:
+                value: { customer_id: 3f1c2a7e-8d4b-4f0a-9c1e-2b5d6e7f8a90, items: [{ name: Un, quantity: '1.5', unit: kg, unit_price: 15000 }] }
+      responses:
+        '200': { $ref: '#/components/responses/Transaction' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The `client_id` was already used for a different customer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /transactions/payment:
+    post:
+      tags: [ledger]
+      operationId: recordPayment
+      summary: Record a (partial or full) payment
+      x-roles: [member]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Transaction' }
+        '400':
+          description: Invalid amount/method, the customer has no debt, or the amount exceeds the current debt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: { code: bad_request, message: "To'lov summasi qarzdan oshib ketdi (joriy qarz: 50000 so'm)" } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /transactions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [ledger]
+      operationId: getTransaction
+      summary: One ledger row with product lines (receipt)
+      x-roles: [member]
+      responses:
+        '200': { $ref: '#/components/responses/Transaction' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /transactions/{id}/reverse:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [ledger]
+      operationId: reverseTransaction
+      summary: Reverse a debt or payment
+      description: |
+        Adds a `reversal` row with the opposite delta and flags the original as `reversed`.
+        Reversals themselves cannot be reversed; a row can be reversed once. Reversing a debt
+        may leave a negative balance (overpayment).
+      x-roles: [owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReverseRequest' }
+      responses:
+        '200':
+          description: The new reversal row.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transaction' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Already reversed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /dashboard:
+    get:
+      tags: [dashboard]
+      operationId: dashboard
+      summary: Shop totals and recent operations
+      x-roles: [member]
+      responses:
+        '200':
+          description: Dashboard.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/summary:
+    get:
+      tags: [reports]
+      operationId: reportSummary
+      summary: Totals per day/week/month, by payment method, top debtors
+      description: Reversed rows and reversals are excluded. Default range is the last 30 days; max 3 years.
+      x-roles: [owner]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: group
+          in: query
+          schema: { type: string, enum: [day, week, month], default: day }
+      responses:
+        '200':
+          description: Report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/export/transactions.csv:
+    get:
+      tags: [reports]
+      operationId: exportTransactionsCsv
+      summary: Export operations as CSV
+      x-roles: [owner]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200': { $ref: '#/components/responses/Csv' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/export/customers.csv:
+    get:
+      tags: [reports]
+      operationId: exportCustomersCsv
+      summary: Export customers with balances as CSV
+      x-roles: [owner]
+      responses:
+        '200': { $ref: '#/components/responses/Csv' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /staff:
+    get:
+      tags: [staff]
+      operationId: listStaff
+      summary: Shop members
+      x-roles: [owner]
+      responses:
+        '200':
+          description: Members (owner first).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StaffMember' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [staff]
+      operationId: createSeller
+      summary: Create a seller account
+      x-roles: [owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffCreate' }
+      responses:
+        '200':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id]
+                properties:
+                  user_id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /staff/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    delete:
+      tags: [staff]
+      operationId: deactivateSeller
+      summary: Deactivate a seller
+      description: The seller can no longer log in; their sessions are revoked and their history stays.
+      x-roles: [owner]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: The target is the owner.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /staff/{user_id}/password:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [staff]
+      operationId: resetSellerPassword
+      summary: Set a new password for a seller (also re-activates them)
+      x-roles: [owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /audit-logs:
+    get:
+      tags: [audit]
+      operationId: listAuditLogs
+      summary: Audit journal of the shop (newest first)
+      x-roles: [owner]
+      parameters:
+        - name: limit
+          in: query
+          description: Page size (clamped to 1–500).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Audit entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/stats:
+    get:
+      tags: [admin]
+      operationId: adminStats
+      summary: Platform statistics
+      x-roles: [super_admin]
+      responses:
+        '200':
+          description: Stats.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformStats' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/shops:
+    get:
+      tags: [admin]
+      operationId: adminShops
+      summary: All shops
+      x-roles: [super_admin]
+      responses:
+        '200':
+          description: Shops, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AdminShop' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/shops/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [admin]
+      operationId: adminUpdateShop
+      summary: Suspend/activate a shop or change its plan label
+      x-roles: [super_admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminShopPatch' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/DecodeError' }
+
+  /telegram/status:
+    get:
+      tags: [telegram]
+      operationId: telegramStatus
+      summary: Whether the bot is configured and the caller is linked
+      x-roles: [any]
+      responses:
+        '200':
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /telegram/link:
+    post:
+      tags: [telegram]
+      operationId: createTelegramLink
+      summary: One-time deep link (15 min) linking the caller's own Telegram
+      x-roles: [any]
+      responses:
+        '200':
+          description: Deep link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri, examples: ['https://t.me/qarzdaftar_bot?start=u_abc'] }
+        '400':
+          description: The bot is not configured.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [telegram]
+      operationId: unlinkTelegram
+      summary: Unlink the caller's own Telegram
+      x-roles: [any]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /public/statement/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: Secret share token (192 bits, URL-safe base64). Revoked by `POST /customers/{id}/share-token`.
+        schema: { type: string, minLength: 20, maxLength: 64 }
+    get:
+      tags: [public]
+      operationId: publicStatement
+      summary: Customer's read-only statement (latest 500 entries)
+      description: Returns 404 for unknown tokens and for suspended shops. Rate-limited per IP.
+      security: []
+      x-roles: [public]
+      responses:
+        '200':
+          description: Statement.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicStatement' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }

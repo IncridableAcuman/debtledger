@@ -118,12 +118,15 @@ export function NewPaymentPage() {
             </div>
           )}
 
-          <Field label="To'lov turi">
+          {/* A button group, not a form control: a <label> here would give the first button the whole group's text as its name. */}
+          <div role="group" aria-labelledby="payment-method-label">
+            <span id="payment-method-label" className="mb-1.5 block text-sm font-medium text-slate-700">To'lov turi</span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {(Object.keys(methodLabel) as PaymentMethod[]).map((m) => (
                 <button
                   type="button"
                   key={m}
+                  aria-pressed={method === m}
                   onClick={() => setMethod(m)}
                   className={cx(
                     'rounded-lg border px-3 py-2.5 text-sm font-medium',
@@ -134,7 +137,7 @@ export function NewPaymentPage() {
                 </button>
               ))}
             </div>
-          </Field>
+          </div>
           <Field label="Izoh">
             <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ixtiyoriy" />
           </Field>

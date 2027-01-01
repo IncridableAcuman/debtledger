@@ -12,4 +12,5 @@
 | Offline (PWA) | ✅ | Service worker + navbat + idempotentlik |
 | M8 Telegram | ✅ | Bot: ulanish, qarz/to'lov xabarlari, muddati o'tgan eslatma, /balans /tarix, egaga kunlik hisobot |
 | M8 SMS | ⏳ | Provayder tanlovi kerak (DECISIONS) |
-| M9 Testing, security, deployment | 🟡 | Integratsion testlar, Docker + Caddy tayyor. Qoldi: frontend E2E testlari CI'da, OpenAPI fayl, zaxira nusxa (backup) skripti |
+| M9 Testing, security, deployment | ✅ | 31 backend test (11 unit + 20 integratsion), 21 Playwright E2E, GitHub Actions CI (5 bosqich), OpenAPI 3.1 (`docs/openapi.yaml`), backup + tiklashni tekshirish skriptlari (`docs/BACKUP_RESTORE.md`), xavfsizlik tahlili va tuzatishlar (`docs/SECURITY.md`) |
+| Keyingi | ⏳ | CI birinchi marta GitHub'da ishga tushganda natijani tekshirish; bir nechta replika kerak bo'lsa — rate limit uchun umumiy xotira (Redis) va Telegram webhook (D12) |

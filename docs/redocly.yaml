@@ -1,0 +1,8 @@
+# OpenAPI lint config: `make openapi-lint`
+extends:
+  - recommended
+rules:
+  # /health and /auth/logout never fail with a 4xx by design.
+  operation-4xx-response: off
+  # Proprietary product: no public license.
+  info-license: off
