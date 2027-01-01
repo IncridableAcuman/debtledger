@@ -3,9 +3,10 @@ use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::ledger::{self, TransactionDto, SELECT_TX};
 use crate::state::AppState;
+use crate::telegram;
 use crate::validate;
 use axum::extract::{Path, Query, State};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,8 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/archive", post(archive))
         .route("/{id}/restore", post(restore))
         .route("/{id}/share-token", post(rotate_share_token))
+        .route("/{id}/telegram", delete(unlink_telegram))
+        .route("/{id}/telegram/remind", post(remind))
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -32,6 +35,7 @@ pub struct CustomerDto {
     pub balance: i64,
     pub archived: bool,
     pub overdue: bool,
+    pub telegram_linked: bool,
     pub oldest_due_date: Option<NaiveDate>,
     pub last_activity: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -43,12 +47,15 @@ pub struct CustomerDetailDto {
     pub customer: CustomerDto,
     /// Only returned to the owner.
     pub share_token: Option<String>,
+    /// Deep link that connects the customer to the Telegram bot (owner only, when the bot is configured).
+    pub telegram_url: Option<String>,
     pub total_debt: i64,
     pub total_paid: i64,
 }
 
 const SELECT_CUSTOMER: &str = "
     SELECT c.id, c.full_name, c.phone, c.address, c.note, c.balance, c.archived, c.created_at,
+           (c.telegram_chat_id IS NOT NULL) AS telegram_linked,
            COALESCE(od.overdue, FALSE) AS overdue, od.oldest_due_date,
            (SELECT MAX(t.created_at) FROM transactions t WHERE t.customer_id = c.id) AS last_activity
     FROM customers c
@@ -180,8 +187,13 @@ async fn load_detail(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<C
     .bind(id)
     .fetch_one(&state.db)
     .await?;
+    let telegram_url = match (&state.telegram, user.is_owner()) {
+        (Some(tg), true) if !tg.username.is_empty() => Some(format!("https://t.me/{}?start=c_{share_token}", tg.username)),
+        _ => None,
+    };
     Ok(CustomerDetailDto {
         customer,
+        telegram_url,
         share_token: user.is_owner().then_some(share_token),
         total_debt,
         total_paid,
@@ -288,4 +300,30 @@ async fn history(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .await?;
     ledger::attach_items(&state.db, &mut txs).await?;
     Ok(Json(txs))
+}
+
+/// Send a payment reminder to the customer's Telegram now (owner or seller).
+async fn remind(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<serde_json::Value>> {
+    let shop_id = user.shop()?;
+    telegram::notify::send_manual_reminder(&state, shop_id, id).await?;
+    let mut conn = state.db.acquire().await?;
+    audit::record(&mut conn, Some(shop_id), Some(user.user_id), "customer.telegram_remind", "customer", Some(id), json!({})).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Owner disconnects the customer's Telegram (no further messages).
+async fn unlink_telegram(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<CustomerDetailDto>> {
+    let shop_id = user.require_owner()?;
+    let mut tx = state.db.begin().await?;
+    let res = sqlx::query("UPDATE customers SET telegram_chat_id = NULL WHERE id = $1 AND shop_id = $2")
+        .bind(id)
+        .bind(shop_id)
+        .execute(&mut *tx)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::not_found("Xaridor"));
+    }
+    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "customer.telegram_unlink", "customer", Some(id), json!({ "by": "shop" })).await?;
+    tx.commit().await?;
+    load_detail(&state, &user, id).await.map(Json)
 }

@@ -1,7 +1,7 @@
 use crate::audit;
 use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
-use crate::routes::auth::ShopDto;
+use crate::routes::auth::{ShopDto, SHOP_COLUMNS};
 use crate::state::AppState;
 use crate::validate;
 use axum::extract::State;
@@ -11,7 +11,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/", put(update)).route("/password", post(change_password))
+    Router::new()
+        .route("/", put(update))
+        .route("/telegram", put(update_telegram))
+        .route("/password", post(change_password))
 }
 
 #[derive(Deserialize)]
@@ -27,10 +30,9 @@ async fn update(State(state): State<AppState>, user: AuthUser, Json(input): Json
     let address = validate::optional(input.address.as_deref(), "Manzil", 250)?;
     let phone = validate::optional_phone(input.phone.as_deref())?;
     let mut tx = state.db.begin().await?;
-    let shop: ShopDto = sqlx::query_as(
-        "UPDATE shops SET name = $1, address = $2, phone = $3 WHERE id = $4
-         RETURNING id, name, address, phone, plan, is_active",
-    )
+    let shop: ShopDto = sqlx::query_as(&format!(
+        "UPDATE shops SET name = $1, address = $2, phone = $3 WHERE id = $4 RETURNING {SHOP_COLUMNS}"
+    ))
     .bind(&name)
     .bind(&address)
     .bind(&phone)
@@ -38,6 +40,41 @@ async fn update(State(state): State<AppState>, user: AuthUser, Json(input): Json
     .fetch_one(&mut *tx)
     .await?;
     audit::record(&mut tx, Some(shop_id), Some(user.user_id), "shop.update", "shop", Some(shop_id), json!({ "name": name })).await?;
+    tx.commit().await?;
+    Ok(Json(shop))
+}
+
+#[derive(Deserialize)]
+struct TelegramSettings {
+    notify_transactions: bool,
+    reminders_enabled: bool,
+    reminder_days: i32,
+    daily_summary: bool,
+}
+
+async fn update_telegram(State(state): State<AppState>, user: AuthUser, Json(s): Json<TelegramSettings>) -> AppResult<Json<ShopDto>> {
+    let shop_id = user.require_owner()?;
+    if !(1..=30).contains(&s.reminder_days) {
+        return Err(AppError::bad("Eslatma oralig'i 1–30 kun bo'lishi kerak"));
+    }
+    let mut tx = state.db.begin().await?;
+    let shop: ShopDto = sqlx::query_as(&format!(
+        "UPDATE shops SET tg_notify_transactions = $1, tg_reminders_enabled = $2, tg_reminder_days = $3,
+            tg_daily_summary = $4 WHERE id = $5 RETURNING {SHOP_COLUMNS}"
+    ))
+    .bind(s.notify_transactions)
+    .bind(s.reminders_enabled)
+    .bind(s.reminder_days)
+    .bind(s.daily_summary)
+    .bind(shop_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx, Some(shop_id), Some(user.user_id), "shop.telegram_settings", "shop", Some(shop_id),
+        json!({ "notify_transactions": s.notify_transactions, "reminders_enabled": s.reminders_enabled,
+                "reminder_days": s.reminder_days, "daily_summary": s.daily_summary }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(shop))
 }

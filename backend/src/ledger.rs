@@ -248,7 +248,13 @@ async fn insert_tx(
     Ok(id)
 }
 
-pub async fn record_debt(pool: &PgPool, user: &AuthUser, input: DebtInput) -> AppResult<TransactionDto> {
+/// Result of a ledger write. `created` is false when an idempotent replay returned an existing row.
+pub struct Recorded {
+    pub tx: TransactionDto,
+    pub created: bool,
+}
+
+pub async fn record_debt(pool: &PgPool, user: &AuthUser, input: DebtInput) -> AppResult<Recorded> {
     let shop_id = user.shop()?;
     let items = clean_items(&input.items)?;
     let amount = if items.is_empty() {
@@ -268,7 +274,7 @@ pub async fn record_debt(pool: &PgPool, user: &AuthUser, input: DebtInput) -> Ap
 
     let mut tx = pool.begin().await?;
     if let Some(existing) = find_by_client_id(&mut tx, shop_id, input.client_id, input.customer_id).await? {
-        return Ok(existing);
+        return Ok(Recorded { tx: existing, created: false });
     }
     let (balance, archived) = lock_customer(&mut tx, shop_id, input.customer_id).await?;
     if archived {
@@ -305,10 +311,10 @@ pub async fn record_debt(pool: &PgPool, user: &AuthUser, input: DebtInput) -> Ap
     .await?;
     let dto = load(&mut tx, shop_id, id).await?;
     tx.commit().await?;
-    Ok(dto)
+    Ok(Recorded { tx: dto, created: true })
 }
 
-pub async fn record_payment(pool: &PgPool, user: &AuthUser, input: PaymentInput) -> AppResult<TransactionDto> {
+pub async fn record_payment(pool: &PgPool, user: &AuthUser, input: PaymentInput) -> AppResult<Recorded> {
     let shop_id = user.shop()?;
     let amount = validate::amount(input.amount)?;
     if !PAYMENT_METHODS.contains(&input.method.as_str()) {
@@ -318,7 +324,7 @@ pub async fn record_payment(pool: &PgPool, user: &AuthUser, input: PaymentInput)
 
     let mut tx = pool.begin().await?;
     if let Some(existing) = find_by_client_id(&mut tx, shop_id, input.client_id, input.customer_id).await? {
-        return Ok(existing);
+        return Ok(Recorded { tx: existing, created: false });
     }
     let (balance, _) = lock_customer(&mut tx, shop_id, input.customer_id).await?;
     if balance <= 0 {
@@ -342,7 +348,7 @@ pub async fn record_payment(pool: &PgPool, user: &AuthUser, input: PaymentInput)
     .await?;
     let dto = load(&mut tx, shop_id, id).await?;
     tx.commit().await?;
-    Ok(dto)
+    Ok(Recorded { tx: dto, created: true })
 }
 
 /// Owner-only correction: records the opposite delta and marks the original as reversed.

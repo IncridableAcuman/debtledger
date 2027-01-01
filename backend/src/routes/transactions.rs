@@ -2,6 +2,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::ledger::{self, DebtInput, PaymentInput, TransactionDto, SELECT_TX};
 use crate::state::AppState;
+use crate::telegram;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -18,12 +19,22 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/reverse", post(reverse))
 }
 
+/// Notify the customer on Telegram only for newly created rows (not idempotent replays).
+fn notify(state: &AppState, r: ledger::Recorded) -> Json<TransactionDto> {
+    if r.created {
+        telegram::notify::spawn_transaction_notice(state, r.tx.id);
+    }
+    Json(r.tx)
+}
+
 async fn debt(State(state): State<AppState>, user: AuthUser, Json(input): Json<DebtInput>) -> AppResult<Json<TransactionDto>> {
-    ledger::record_debt(&state.db, &user, input).await.map(Json)
+    let r = ledger::record_debt(&state.db, &user, input).await?;
+    Ok(notify(&state, r))
 }
 
 async fn payment(State(state): State<AppState>, user: AuthUser, Json(input): Json<PaymentInput>) -> AppResult<Json<TransactionDto>> {
-    ledger::record_payment(&state.db, &user, input).await.map(Json)
+    let r = ledger::record_payment(&state.db, &user, input).await?;
+    Ok(notify(&state, r))
 }
 
 #[derive(Deserialize)]
@@ -37,7 +48,9 @@ async fn reverse(
     Path(id): Path<Uuid>,
     Json(req): Json<ReverseReq>,
 ) -> AppResult<Json<TransactionDto>> {
-    ledger::reverse(&state.db, &user, id, &req.reason).await.map(Json)
+    let tx = ledger::reverse(&state.db, &user, id, &req.reason).await?;
+    telegram::notify::spawn_transaction_notice(&state, tx.id);
+    Ok(Json(tx))
 }
 
 async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<TransactionDto>> {

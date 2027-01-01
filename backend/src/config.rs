@@ -10,6 +10,12 @@ pub struct Config {
     pub super_admin_password: Option<String>,
     pub cookie_secure: bool,
     pub static_dir: Option<String>,
+    /// Telegram bot token from @BotFather. Telegram features are off when unset.
+    pub telegram_bot_token: Option<String>,
+    /// Override for tests (mock server). Default: https://api.telegram.org
+    pub telegram_api_base: String,
+    /// Public site URL (e.g. https://qarzdaftar.uz), used for statement links in messages.
+    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -30,6 +36,9 @@ impl Config {
             super_admin_password: get("SUPER_ADMIN_PASSWORD"),
             cookie_secure: get("COOKIE_SECURE").map(|v| v == "true" || v == "1").unwrap_or(false),
             static_dir: get("STATIC_DIR"),
+            telegram_bot_token: get("TELEGRAM_BOT_TOKEN"),
+            telegram_api_base: get("TELEGRAM_API_BASE").unwrap_or_else(|| "https://api.telegram.org".into()),
+            public_url: get("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
         })
     }
 }

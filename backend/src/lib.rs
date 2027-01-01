@@ -9,6 +9,7 @@ pub mod ledger;
 pub mod ratelimit;
 pub mod routes;
 pub mod state;
+pub mod telegram;
 pub mod validate;
 
 use axum::http::{header, HeaderValue, Method};
@@ -59,6 +60,7 @@ pub fn app(state: AppState) -> Router {
         .nest("/staff", routes::staff::router())
         .nest("/audit-logs", routes::audit_logs::router())
         .nest("/admin", routes::admin::router())
+        .nest("/telegram", routes::telegram::router())
         .nest("/public", routes::public::router());
 
     let origins: Vec<HeaderValue> = state.config.cors_origins.iter().filter_map(|o| o.parse().ok()).collect();

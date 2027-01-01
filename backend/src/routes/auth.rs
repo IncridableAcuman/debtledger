@@ -40,6 +40,20 @@ pub struct ShopDto {
     pub phone: Option<String>,
     pub plan: String,
     pub is_active: bool,
+    pub tg_notify_transactions: bool,
+    pub tg_reminders_enabled: bool,
+    pub tg_reminder_days: i32,
+    pub tg_daily_summary: bool,
+}
+
+pub const SHOP_COLUMNS: &str =
+    "id, name, address, phone, plan, is_active, tg_notify_transactions, tg_reminders_enabled, tg_reminder_days, tg_daily_summary";
+
+#[derive(sqlx::FromRow)]
+struct MembershipRow {
+    #[sqlx(flatten)]
+    shop: ShopDto,
+    role: String,
 }
 
 #[derive(Serialize)]
@@ -72,16 +86,15 @@ struct LoginReq {
 }
 
 async fn load_membership(conn: &mut PgConnection, user_id: Uuid) -> AppResult<Option<(ShopDto, Role)>> {
-    let row: Option<(Uuid, String, Option<String>, Option<String>, String, bool, String)> = sqlx::query_as(
-        "SELECT s.id, s.name, s.address, s.phone, s.plan, s.is_active, m.role
+    let row: Option<MembershipRow> = sqlx::query_as(
+        "SELECT s.id, s.name, s.address, s.phone, s.plan, s.is_active, s.tg_notify_transactions,
+                s.tg_reminders_enabled, s.tg_reminder_days, s.tg_daily_summary, m.role
          FROM shop_members m JOIN shops s ON s.id = m.shop_id WHERE m.user_id = $1",
     )
     .bind(user_id)
     .fetch_optional(conn)
     .await?;
-    Ok(row.map(|(id, name, address, phone, plan, is_active, role)| {
-        (ShopDto { id, name, address, phone, plan, is_active }, Role::parse(&role).unwrap_or(Role::Seller))
-    }))
+    Ok(row.map(|r| (r.shop, Role::parse(&r.role).unwrap_or(Role::Seller))))
 }
 
 /// Issue access token + rotate a fresh refresh token into the cookie jar.
