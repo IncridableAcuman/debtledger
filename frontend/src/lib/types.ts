@@ -14,6 +14,16 @@ export interface Shop {
   phone: string | null
   plan: string
   is_active: boolean
+  tg_notify_transactions: boolean
+  tg_reminders_enabled: boolean
+  tg_reminder_days: number
+  tg_daily_summary: boolean
+}
+
+export interface TelegramStatus {
+  enabled: boolean
+  bot_username: string | null
+  linked: boolean
 }
 
 export interface Session {
@@ -31,6 +41,7 @@ export interface Customer {
   balance: number
   archived: boolean
   overdue: boolean
+  telegram_linked: boolean
   oldest_due_date: string | null
   last_activity: string | null
   created_at: string
@@ -38,6 +49,7 @@ export interface Customer {
 
 export interface CustomerDetail extends Customer {
   share_token: string | null
+  telegram_url: string | null
   total_debt: number
   total_paid: number
 }

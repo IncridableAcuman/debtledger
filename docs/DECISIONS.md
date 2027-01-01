@@ -12,8 +12,11 @@
 | D8 | 2027-01-01 | Bitta foydalanuvchi — bitta do'kon | Bir nechta do'kon egasi uchun kelajakda do'kon almashtirish qo'shiladi |
 | D9 | 2027-01-01 | PDF — brauzerning chop etish/«PDF sifatida saqlash» orqali; Excel — CSV | Server tomonida PDF generatsiya keyinroq kerak bo'lsa qo'shiladi |
 | D10 | 2027-01-01 | Muddati o'tganlik FIFO bo'yicha hisoblanadi | To'lov eng eski qarzni birinchi yopadi |
+| D11 | 2027-01-01 | Telegram: bitta platforma boti, xaridor **o'zi Start bosib** ulanadi | Rozilik (opt-in) shart; `/stop` va bloklash uzadi. Havola = `c_<share_token>`, shuning uchun havolani yangilash eski Telegram havolasini ham bekor qiladi |
+| D12 | 2027-01-01 | Long polling (webhook emas) | Ochiq URL shart emas; bitta server nusxasi uchun. Bir nechta replika bo'lsa — webhook'ga o'tish kerak |
+| D13 | 2027-01-01 | Avtomatik eslatma 10:00–20:00 (Toshkent), har N kunda (standart 3); qo'lda eslatma soatiga 1 marta | Spamdan himoya |
 
 ## Ochiq savollar (Product Owner)
 - Tariflar: bepul/standart/pro farqi nima bo'ladi (xaridorlar soni, xodimlar soni, SMS limiti)? Hozir faqat belgi sifatida saqlanadi.
-- SMS provayder (Eskiz, Play Mobile...) va Telegram bot — M8 uchun tanlov kerak.
+- SMS provayder (Eskiz, Play Mobile...) — kerak bo'lsa tanlov. Telegram bajarildi (D11–D13).
 - Avans (qarzdan ortiq to'lov) kerakmi?

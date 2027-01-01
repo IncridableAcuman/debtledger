@@ -10,5 +10,6 @@
 | M6 Dashboard va hisobotlar | ✅ | Kunlik/haftalik/oylik, to'lov turlari, top qarzdorlar |
 | M7 PDF, Excel, audit | ✅ | Chop etish/PDF, CSV eksport, audit jurnali, elektron chek |
 | Offline (PWA) | ✅ | Service worker + navbat + idempotentlik |
-| M8 Telegram/SMS | ⏳ | Hozir: havolani qo'lda ulashish. Kerak: provayder tanlovi (DECISIONS) |
+| M8 Telegram | ✅ | Bot: ulanish, qarz/to'lov xabarlari, muddati o'tgan eslatma, /balans /tarix, egaga kunlik hisobot |
+| M8 SMS | ⏳ | Provayder tanlovi kerak (DECISIONS) |
 | M9 Testing, security, deployment | 🟡 | Integratsion testlar, Docker + Caddy tayyor. Qoldi: frontend E2E testlari CI'da, OpenAPI fayl, zaxira nusxa (backup) skripti |

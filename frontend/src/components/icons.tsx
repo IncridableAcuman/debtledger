@@ -27,6 +27,8 @@ const paths = {
   menu: 'M3 12h18M3 6h18M3 18h18',
   x: 'M18 6L6 18M6 6l12 12',
   check: 'M20 6L9 17l-5-5',
+  telegram: 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z',
+  bell: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
 } as const
 
 export type IconName = keyof typeof paths

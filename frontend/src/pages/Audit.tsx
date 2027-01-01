@@ -31,6 +31,12 @@ const labels: Record<string, string> = {
   'staff.password_reset': 'Sotuvchi paroli tiklandi',
   'user.password_change': "Parol o'zgartirildi",
   'admin.shop_update': "Administrator do'konni o'zgartirdi",
+  'shop.telegram_settings': "Telegram sozlamalari o'zgartirildi",
+  'customer.telegram_link': "Xaridor Telegram'ga ulandi",
+  'customer.telegram_unlink': "Xaridor Telegram'dan uzildi",
+  'customer.telegram_remind': 'Telegram eslatma yuborildi',
+  'user.telegram_link': "Telegram hisobi ulandi",
+  'user.telegram_unlink': "Telegram hisobi uzildi",
 }
 
 function describe(r: AuditRow) {

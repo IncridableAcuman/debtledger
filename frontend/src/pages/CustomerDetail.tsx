@@ -6,6 +6,7 @@ import { date, phone, plainDate, som } from '../lib/format'
 import { useAuth } from '../lib/auth'
 import type { CustomerDetail, Transaction } from '../lib/types'
 import { CustomerFormModal } from '../components/CustomerForm'
+import { CustomerTelegramCard } from '../components/TelegramCard'
 import { Icon } from '../components/icons'
 import { TxList } from '../components/TxList'
 import { Alert, Badge, Balance, Button, Card, Empty, PageLoader } from '../components/ui'
@@ -108,6 +109,8 @@ export function CustomerDetailPage() {
               </div>
             )}
           </Card>
+
+          <CustomerTelegramCard customer={cu} />
 
           <Card className="no-print space-y-3 p-5">
             <h2 className="font-semibold">Hujjatlar va ulashish</h2>

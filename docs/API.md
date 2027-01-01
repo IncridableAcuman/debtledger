@@ -51,3 +51,16 @@ Session: `{access_token, user: {id, full_name, phone, is_super_admin}, shop: {id
 |👑| GET | `/audit-logs?limit=&offset=` |
 |🛡| GET | `/admin/stats` · `/admin/shops` · PATCH `/admin/shops/{id}` `{is_active?, plan?}` |
 |🔓| GET | `/public/statement/{token}` — customer's read-only statement (no notes/staff names) |
+
+## Telegram
+|  | Method | Path | Notes |
+|---|---|---|---|
+|👤| GET | `/telegram/status` | `{enabled, bot_username, linked}` |
+|👤| POST | `/telegram/link` | `{url}` — one-time deep link (15 min) linking the caller's Telegram (daily summary) |
+|👤| DELETE | `/telegram/link` | unlink own Telegram |
+|👤| POST | `/customers/{id}/telegram/remind` | send a reminder now (max once/hour per customer) |
+|👑| DELETE | `/customers/{id}/telegram` | disconnect customer's Telegram |
+|👑| PUT | `/shop/telegram` | `{notify_transactions, reminders_enabled, reminder_days (1–30), daily_summary}` |
+
+Customer DTOs include `telegram_linked`; the owner's customer detail has `telegram_url`
+(`https://t.me/<bot>?start=c_<share_token>`). Bot commands: `/start`, `/balans`, `/tarix`, `/stop`.

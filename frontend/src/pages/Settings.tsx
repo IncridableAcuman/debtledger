@@ -4,6 +4,7 @@ import { api, post } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import type { Shop } from '../lib/types'
 import { Alert, Badge, Button, Card, Field, Input, PageHeader } from '../components/ui'
+import { TelegramSettings } from '../components/TelegramCard'
 
 const planLabel: Record<string, string> = { free: 'Bepul', standard: 'Standart', pro: 'Pro' }
 
@@ -62,6 +63,7 @@ export function SettingsPage() {
             <Button type="submit" loading={changePw.isPending}>O'zgartirish</Button>
           </form>
         </Card>
+        <TelegramSettings />
       </div>
     </>
   )

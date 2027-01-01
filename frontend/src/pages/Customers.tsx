@@ -121,6 +121,11 @@ export function CustomersPage() {
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
                         <span className="truncate font-medium">{c.full_name}</span>
+                        {c.telegram_linked && (
+                          <span title="Telegram ulangan" className="text-sky-500">
+                            <Icon name="telegram" className="size-3.5" />
+                          </span>
+                        )}
                         {c.overdue && c.balance > 0 && <Badge tone="red">Muddati o'tgan</Badge>}
                       </span>
                       <span className="block truncate text-xs text-slate-500">

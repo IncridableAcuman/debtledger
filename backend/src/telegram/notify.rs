@@ -66,8 +66,9 @@ pub async fn deliver(state: &AppState, target: &Target, kind: &str, html: &str) 
 
 fn statement_link(state: &AppState, share_token: &str) -> String {
     match &state.config.public_url {
-        Some(url) => format!("\n\n<a href=\"{url}/s/{share_token}\">To'liq hisob varag'i</a>"),
-        None => String::new(),
+        // Telegram rejects messages whose links point at localhost/private hosts.
+        Some(url) if !url.contains("localhost") && !url.contains("127.0.0.1") => format!("\n\n<a href=\"{url}/s/{share_token}\">To'liq hisob varag'i</a>"),
+        _ => String::new(),
     }
 }
 

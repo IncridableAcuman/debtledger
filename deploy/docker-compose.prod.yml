@@ -27,6 +27,8 @@ services:
       SUPER_ADMIN_PHONE: ${SUPER_ADMIN_PHONE:-}
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
       COOKIE_SECURE: "true"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      PUBLIC_URL: https://${DOMAIN}
 
   caddy:
     image: caddy:2-alpine

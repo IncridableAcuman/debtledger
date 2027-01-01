@@ -22,6 +22,7 @@ o'chirilmaydi, internet bo'lmasa ham ishlaydi.
 | Xodimlar | Egasi sotuvchi qo'shadi, parolini tiklaydi, o'chiradi |
 | Audit | Kim, qachon, qanday amal bajargani |
 | Offline | Internet yo'qligida qarz/to'lov qurilmada saqlanadi va aloqa tiklanganda yuboriladi (takrorlanmaydi) |
+| Telegram bot | Xaridor havola orqali ulanadi va har bir qarz/to'lov haqida xabar oladi; muddati o'tgan qarz eslatmasi; `/balans`, `/tarix`; egasiga kunlik hisobot |
 | Super admin | Barcha do'konlar, tariflar, do'konni to'xtatish, platforma statistikasi |
 
 ### Rollar
@@ -43,10 +44,21 @@ make web                     # UI: http://localhost:5173
 
 Super admin (dev): `+998 90 000 00 00` / `admin12345` (`backend/.env` da o'zgartiring).
 
+## Telegram botni ulash
+
+1. Telegram'da [@BotFather](https://t.me/BotFather) → `/newbot` → nom va username bering → **token** oling.
+2. `backend/.env` ga yozing: `TELEGRAM_BOT_TOKEN=123456:ABC...` (production'da `PUBLIC_URL=https://sizning-domen.uz` ham).
+3. API'ni qayta ishga tushiring — logda `Telegram bot @... polling for updates` chiqadi.
+4. Xaridor profilida «Telegram havolasini yuborish» → xaridor havolani ochib **Start** bosadi → ulandi.
+5. Sozlamalar → Telegram bot: xabar turlari, eslatma oralig'i va o'z hisobingizni ulash (kunlik hisobot uchun).
+
+Bot long polling bilan ishlaydi — ochiq IP yoki webhook kerak emas. Xabarlar faqat xaridor o'zi «Start» bosgandan
+keyin yuboriladi; `/stop` yoki botni bloklash ulanishni uzadi. Guruh chatlariga hech narsa yuborilmaydi.
+
 ## Testlar
 
 ```bash
-make test-backend   # 7 unit + 8 integratsion test (haqiqiy Postgres bilan)
+make test-backend   # 9 unit + 11 integratsion test (haqiqiy Postgres; Telegram — mock server bilan)
 make lint           # clippy -D warnings + oxlint
 ```
 
