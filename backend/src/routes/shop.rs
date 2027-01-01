@@ -24,7 +24,11 @@ struct ShopInput {
     phone: Option<String>,
 }
 
-async fn update(State(state): State<AppState>, user: AuthUser, Json(input): Json<ShopInput>) -> AppResult<Json<ShopDto>> {
+async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(input): Json<ShopInput>,
+) -> AppResult<Json<ShopDto>> {
     let shop_id = user.require_owner()?;
     let name = validate::required(&input.name, "Do'kon nomi", 120)?;
     let address = validate::optional(input.address.as_deref(), "Manzil", 250)?;
@@ -39,7 +43,16 @@ async fn update(State(state): State<AppState>, user: AuthUser, Json(input): Json
     .bind(shop_id)
     .fetch_one(&mut *tx)
     .await?;
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "shop.update", "shop", Some(shop_id), json!({ "name": name })).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "shop.update",
+        "shop",
+        Some(shop_id),
+        json!({ "name": name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(shop))
 }
@@ -52,7 +65,11 @@ struct TelegramSettings {
     daily_summary: bool,
 }
 
-async fn update_telegram(State(state): State<AppState>, user: AuthUser, Json(s): Json<TelegramSettings>) -> AppResult<Json<ShopDto>> {
+async fn update_telegram(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(s): Json<TelegramSettings>,
+) -> AppResult<Json<ShopDto>> {
     let shop_id = user.require_owner()?;
     if !(1..=30).contains(&s.reminder_days) {
         return Err(AppError::bad("Eslatma oralig'i 1–30 kun bo'lishi kerak"));
@@ -70,7 +87,12 @@ async fn update_telegram(State(state): State<AppState>, user: AuthUser, Json(s):
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
-        &mut tx, Some(shop_id), Some(user.user_id), "shop.telegram_settings", "shop", Some(shop_id),
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "shop.telegram_settings",
+        "shop",
+        Some(shop_id),
         json!({ "notify_transactions": s.notify_transactions, "reminders_enabled": s.reminders_enabled,
                 "reminder_days": s.reminder_days, "daily_summary": s.daily_summary }),
     )
@@ -86,15 +108,27 @@ struct PasswordReq {
 }
 
 /// Any logged-in user can change their own password.
-async fn change_password(State(state): State<AppState>, user: AuthUser, Json(req): Json<PasswordReq>) -> AppResult<Json<serde_json::Value>> {
+async fn change_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<PasswordReq>,
+) -> AppResult<Json<serde_json::Value>> {
     validate::password(&req.new_password)?;
+    let limiter_key = format!("pw:{}", user.user_id);
+    if state.login_limiter.is_blocked(&limiter_key) {
+        return Err(AppError::TooManyRequests(
+            "Juda ko'p urinish. 15 daqiqadan so'ng qayta urinib ko'ring".into(),
+        ));
+    }
     let (hash,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = $1")
         .bind(user.user_id)
         .fetch_one(&state.db)
         .await?;
     if !auth::verify_password(&req.current_password, &hash) {
+        state.login_limiter.hit(&limiter_key);
         return Err(AppError::bad("Joriy parol noto'g'ri"));
     }
+    state.login_limiter.reset(&limiter_key);
     let new_hash = auth::hash_password(&req.new_password)?;
     let mut tx = state.db.begin().await?;
     sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
@@ -102,7 +136,21 @@ async fn change_password(State(state): State<AppState>, user: AuthUser, Json(req
         .bind(user.user_id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&mut tx, user.shop_id, Some(user.user_id), "user.password_change", "user", Some(user.user_id), json!({})).await?;
+    // A changed password must end every existing session (e.g. a stolen device).
+    sqlx::query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL")
+        .bind(user.user_id)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(
+        &mut tx,
+        user.shop_id,
+        Some(user.user_id),
+        "user.password_change",
+        "user",
+        Some(user.user_id),
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }

@@ -51,17 +51,19 @@ struct CreateReq {
 }
 
 /// Owner creates a seller account (the seller logs in with phone + this password).
-async fn create(State(state): State<AppState>, user: AuthUser, Json(req): Json<CreateReq>) -> AppResult<Json<serde_json::Value>> {
+async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreateReq>,
+) -> AppResult<Json<serde_json::Value>> {
     let shop_id = user.require_owner()?;
     let full_name = validate::required(&req.full_name, "Ism-familiya", 120)?;
     let phone = validate::phone(&req.phone)?;
     validate::password(&req.password)?;
     let hash = auth::hash_password(&req.password)?;
     let mut tx = state.db.begin().await?;
-    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM users WHERE phone = $1")
-        .bind(&phone)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let exists: Option<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM users WHERE phone = $1").bind(&phone).fetch_optional(&mut *tx).await?;
     if exists.is_some() {
         return Err(AppError::Conflict("Bu telefon raqami bilan foydalanuvchi allaqachon mavjud".into()));
     }
@@ -78,17 +80,27 @@ async fn create(State(state): State<AppState>, user: AuthUser, Json(req): Json<C
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "staff.create", "user", Some(id), json!({ "full_name": full_name })).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "staff.create",
+        "user",
+        Some(id),
+        json!({ "full_name": full_name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "user_id": id })))
 }
 
 async fn seller_in_shop(tx: &mut sqlx::PgConnection, shop_id: Uuid, user_id: Uuid) -> AppResult<()> {
-    let role: Option<(String,)> = sqlx::query_as("SELECT role FROM shop_members WHERE shop_id = $1 AND user_id = $2")
-        .bind(shop_id)
-        .bind(user_id)
-        .fetch_optional(tx)
-        .await?;
+    let role: Option<(String,)> =
+        sqlx::query_as("SELECT role FROM shop_members WHERE shop_id = $1 AND user_id = $2")
+            .bind(shop_id)
+            .bind(user_id)
+            .fetch_optional(tx)
+            .await?;
     match role {
         Some((r,)) if r == "seller" => Ok(()),
         Some(_) => Err(AppError::bad("Do'kon egasini bu yerda o'zgartirib bo'lmaydi")),
@@ -97,7 +109,11 @@ async fn seller_in_shop(tx: &mut sqlx::PgConnection, shop_id: Uuid, user_id: Uui
 }
 
 /// Deactivates a seller: they can no longer log in; their past operations stay in the ledger.
-async fn remove(State(state): State<AppState>, user: AuthUser, Path(user_id): Path<Uuid>) -> AppResult<Json<serde_json::Value>> {
+async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(user_id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
     let shop_id = user.require_owner()?;
     let mut tx = state.db.begin().await?;
     seller_in_shop(&mut tx, shop_id, user_id).await?;
@@ -106,7 +122,16 @@ async fn remove(State(state): State<AppState>, user: AuthUser, Path(user_id): Pa
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "staff.deactivate", "user", Some(user_id), json!({})).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "staff.deactivate",
+        "user",
+        Some(user_id),
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -136,7 +161,16 @@ async fn reset_password(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "staff.password_reset", "user", Some(user_id), json!({})).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "staff.password_reset",
+        "user",
+        Some(user_id),
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }

@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd --system --uid 10001 app
 COPY --from=api /app/target/release/qarzdaftar /usr/local/bin/qarzdaftar
 COPY --from=web /web/dist /srv/web
-ENV BIND_ADDR=0.0.0.0:8090 STATIC_DIR=/srv/web COOKIE_SECURE=true
+# PORT is the listen port (0.0.0.0:$PORT); Render overrides it, Compose/Caddy use 8090.
+ENV PORT=8090 STATIC_DIR=/srv/web COOKIE_SECURE=true RUST_LOG=info,tower_http=info,sqlx=warn
 USER app
 EXPOSE 8090
 CMD ["qarzdaftar"]

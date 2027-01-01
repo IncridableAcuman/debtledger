@@ -115,7 +115,16 @@ async fn update_shop(
         .execute(&mut *tx)
         .await?;
     }
-    audit::record(&mut tx, Some(id), Some(user.user_id), "admin.shop_update", "shop", Some(id), json!({ "is_active": p.is_active, "plan": p.plan })).await?;
+    audit::record(
+        &mut tx,
+        Some(id),
+        Some(user.user_id),
+        "admin.shop_update",
+        "shop",
+        Some(id),
+        json!({ "is_active": p.is_active, "plan": p.plan }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }

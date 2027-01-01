@@ -27,12 +27,20 @@ fn notify(state: &AppState, r: ledger::Recorded) -> Json<TransactionDto> {
     Json(r.tx)
 }
 
-async fn debt(State(state): State<AppState>, user: AuthUser, Json(input): Json<DebtInput>) -> AppResult<Json<TransactionDto>> {
+async fn debt(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(input): Json<DebtInput>,
+) -> AppResult<Json<TransactionDto>> {
     let r = ledger::record_debt(&state.db, &user, input).await?;
     Ok(notify(&state, r))
 }
 
-async fn payment(State(state): State<AppState>, user: AuthUser, Json(input): Json<PaymentInput>) -> AppResult<Json<TransactionDto>> {
+async fn payment(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(input): Json<PaymentInput>,
+) -> AppResult<Json<TransactionDto>> {
     let r = ledger::record_payment(&state.db, &user, input).await?;
     Ok(notify(&state, r))
 }
@@ -53,7 +61,11 @@ async fn reverse(
     Ok(Json(tx))
 }
 
-async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<TransactionDto>> {
+async fn detail(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<TransactionDto>> {
     let shop_id = user.shop()?;
     let mut conn = state.db.acquire().await?;
     ledger::load(&mut conn, shop_id, id).await.map(Json)
@@ -76,7 +88,11 @@ struct Page {
 }
 
 /// Shop-wide operations journal. Sellers only see operations they recorded themselves.
-async fn list(State(state): State<AppState>, user: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Page>> {
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> AppResult<Json<Page>> {
     let shop_id = user.shop()?;
     if let Some(k) = q.kind.as_deref() {
         if !["debt", "payment", "reversal"].contains(&k) {
@@ -91,17 +107,18 @@ async fn list(State(state): State<AppState>, user: AuthUser, Query(q): Query<Lis
         AND ($5::UUID IS NULL OR t.created_by = $5)";
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
-    let mut items: Vec<TransactionDto> =
-        sqlx::query_as(&format!("{SELECT_TX} {where_sql} ORDER BY t.created_at DESC, t.id DESC LIMIT $6 OFFSET $7"))
-            .bind(shop_id)
-            .bind(&q.kind)
-            .bind(q.from)
-            .bind(q.to)
-            .bind(created_by)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?;
+    let mut items: Vec<TransactionDto> = sqlx::query_as(&format!(
+        "{SELECT_TX} {where_sql} ORDER BY t.created_at DESC, t.id DESC LIMIT $6 OFFSET $7"
+    ))
+    .bind(shop_id)
+    .bind(&q.kind)
+    .bind(q.from)
+    .bind(q.to)
+    .bind(created_by)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&state.db)
+    .await?;
     let (total,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) FROM transactions t {where_sql}"))
         .bind(shop_id)
         .bind(&q.kind)

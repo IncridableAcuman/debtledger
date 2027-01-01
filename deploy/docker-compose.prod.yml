@@ -29,6 +29,8 @@ services:
       COOKIE_SECURE: "true"
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       PUBLIC_URL: https://${DOMAIN}
+      # Caddy sets X-Forwarded-For; needed for per-IP rate limits behind the proxy.
+      TRUST_PROXY: "true"
 
   caddy:
     image: caddy:2-alpine

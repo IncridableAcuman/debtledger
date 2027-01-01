@@ -81,7 +81,11 @@ struct Page<T> {
     total: i64,
 }
 
-async fn list(State(state): State<AppState>, user: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Page<CustomerDto>>> {
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> AppResult<Json<Page<CustomerDto>>> {
     let shop_id = user.shop()?;
     let filter = match q.filter.as_deref().unwrap_or("all") {
         "all" => "NOT c.archived",
@@ -99,7 +103,10 @@ async fn list(State(state): State<AppState>, user: AuthUser, Query(q): Query<Lis
     };
     let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| {
         let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
-        (format!("%{}%", s.replace('%', "\\%").replace('_', "\\_")), if digits.len() >= 3 { format!("%{digits}%") } else { String::new() })
+        (
+            format!("%{}%", s.replace('%', "\\%").replace('_', "\\_")),
+            if digits.len() >= 3 { format!("%{digits}%") } else { String::new() },
+        )
     });
     let (name_pat, phone_pat) = search.unwrap_or_default();
     let where_sql = format!(
@@ -108,14 +115,15 @@ async fn list(State(state): State<AppState>, user: AuthUser, Query(q): Query<Lis
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
 
-    let items: Vec<CustomerDto> = sqlx::query_as(&format!("{SELECT_CUSTOMER} {where_sql} ORDER BY {order} LIMIT $4 OFFSET $5"))
-        .bind(shop_id)
-        .bind(&name_pat)
-        .bind(&phone_pat)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&state.db)
-        .await?;
+    let items: Vec<CustomerDto> =
+        sqlx::query_as(&format!("{SELECT_CUSTOMER} {where_sql} ORDER BY {order} LIMIT $4 OFFSET $5"))
+            .bind(shop_id)
+            .bind(&name_pat)
+            .bind(&phone_pat)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&state.db)
+            .await?;
     let (total,): (i64,) = sqlx::query_as(&format!(
         "SELECT COUNT(*) FROM customers c LEFT JOIN LATERAL (
             SELECT BOOL_OR(u.due_date < local_today()) AS overdue FROM customer_unpaid_debts u WHERE u.customer_id = c.id
@@ -137,7 +145,11 @@ struct CustomerInput {
     note: Option<String>,
 }
 
-async fn create(State(state): State<AppState>, user: AuthUser, Json(input): Json<CustomerInput>) -> AppResult<Json<CustomerDetailDto>> {
+async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(input): Json<CustomerInput>,
+) -> AppResult<Json<CustomerDetailDto>> {
     let shop_id = user.shop()?;
     let full_name = validate::required(&input.full_name, "Ism-familiya", 120)?;
     let phone = validate::optional_phone(input.phone.as_deref())?;
@@ -162,19 +174,29 @@ async fn create(State(state): State<AppState>, user: AuthUser, Json(input): Json
         AppError::Conflict(_) => AppError::Conflict("Bu telefon raqamli xaridor allaqachon mavjud".into()),
         other => other,
     })?;
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "customer.create", "customer", Some(id), json!({ "full_name": full_name })).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "customer.create",
+        "customer",
+        Some(id),
+        json!({ "full_name": full_name }),
+    )
+    .await?;
     tx.commit().await?;
     load_detail(&state, &user, id).await.map(Json)
 }
 
 async fn load_detail(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<CustomerDetailDto> {
     let shop_id = user.shop()?;
-    let customer: CustomerDto = sqlx::query_as(&format!("{SELECT_CUSTOMER} WHERE c.id = $1 AND c.shop_id = $2"))
-        .bind(id)
-        .bind(shop_id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("Xaridor"))?;
+    let customer: CustomerDto =
+        sqlx::query_as(&format!("{SELECT_CUSTOMER} WHERE c.id = $1 AND c.shop_id = $2"))
+            .bind(id)
+            .bind(shop_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("Xaridor"))?;
     let (share_token,): (String,) = sqlx::query_as("SELECT share_token FROM customers WHERE id = $1")
         .bind(id)
         .fetch_one(&state.db)
@@ -188,7 +210,9 @@ async fn load_detail(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<C
     .fetch_one(&state.db)
     .await?;
     let telegram_url = match (&state.telegram, user.is_owner()) {
-        (Some(tg), true) if !tg.username.is_empty() => Some(format!("https://t.me/{}?start=c_{share_token}", tg.username)),
+        (Some(tg), true) if !tg.username.is_empty() => {
+            Some(format!("https://t.me/{}?start=c_{share_token}", tg.username))
+        }
         _ => None,
     };
     Ok(CustomerDetailDto {
@@ -200,7 +224,11 @@ async fn load_detail(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<C
     })
 }
 
-async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<CustomerDetailDto>> {
+async fn detail(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<CustomerDetailDto>> {
     load_detail(&state, &user, id).await.map(Json)
 }
 
@@ -234,20 +262,35 @@ async fn update(
     if res.rows_affected() == 0 {
         return Err(AppError::not_found("Xaridor"));
     }
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "customer.update", "customer", Some(id), json!({ "full_name": full_name, "phone": phone })).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "customer.update",
+        "customer",
+        Some(id),
+        json!({ "full_name": full_name, "phone": phone }),
+    )
+    .await?;
     tx.commit().await?;
     load_detail(&state, &user, id).await.map(Json)
 }
 
-async fn set_archived(state: &AppState, user: &AuthUser, id: Uuid, archived: bool) -> AppResult<CustomerDetailDto> {
+async fn set_archived(
+    state: &AppState,
+    user: &AuthUser,
+    id: Uuid,
+    archived: bool,
+) -> AppResult<CustomerDetailDto> {
     let shop_id = user.require_owner()?;
     let mut tx = state.db.begin().await?;
-    let (balance,): (i64,) = sqlx::query_as("SELECT balance FROM customers WHERE id = $1 AND shop_id = $2 FOR UPDATE")
-        .bind(id)
-        .bind(shop_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::not_found("Xaridor"))?;
+    let (balance,): (i64,) =
+        sqlx::query_as("SELECT balance FROM customers WHERE id = $1 AND shop_id = $2 FOR UPDATE")
+            .bind(id)
+            .bind(shop_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::not_found("Xaridor"))?;
     if archived && balance != 0 {
         return Err(AppError::bad("Qarzi yopilmagan xaridorni arxivlab bo'lmaydi"));
     }
@@ -257,21 +300,34 @@ async fn set_archived(state: &AppState, user: &AuthUser, id: Uuid, archived: boo
         .execute(&mut *tx)
         .await?;
     let action = if archived { "customer.archive" } else { "customer.restore" };
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), action, "customer", Some(id), json!({})).await?;
+    audit::record(&mut tx, Some(shop_id), Some(user.user_id), action, "customer", Some(id), json!({}))
+        .await?;
     tx.commit().await?;
     load_detail(state, user, id).await
 }
 
-async fn archive(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<CustomerDetailDto>> {
+async fn archive(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<CustomerDetailDto>> {
     set_archived(&state, &user, id, true).await.map(Json)
 }
 
-async fn restore(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<CustomerDetailDto>> {
+async fn restore(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<CustomerDetailDto>> {
     set_archived(&state, &user, id, false).await.map(Json)
 }
 
 /// Regenerate the public statement link (invalidates the old one).
-async fn rotate_share_token(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<CustomerDetailDto>> {
+async fn rotate_share_token(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<CustomerDetailDto>> {
     let shop_id = user.require_owner()?;
     let mut tx = state.db.begin().await?;
     let res = sqlx::query("UPDATE customers SET share_token = $1 WHERE id = $2 AND shop_id = $3")
@@ -283,13 +339,26 @@ async fn rotate_share_token(State(state): State<AppState>, user: AuthUser, Path(
     if res.rows_affected() == 0 {
         return Err(AppError::not_found("Xaridor"));
     }
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "customer.share_token_rotate", "customer", Some(id), json!({})).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "customer.share_token_rotate",
+        "customer",
+        Some(id),
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     load_detail(&state, &user, id).await.map(Json)
 }
 
 /// Full chronological history of one customer (visible to owner and sellers).
-async fn history(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<Vec<TransactionDto>>> {
+async fn history(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Vec<TransactionDto>>> {
     let shop_id = user.shop()?;
     let mut txs: Vec<TransactionDto> = sqlx::query_as(&format!(
         "{SELECT_TX} WHERE t.customer_id = $1 AND t.shop_id = $2 ORDER BY t.created_at DESC, t.id DESC LIMIT 1000"
@@ -303,16 +372,33 @@ async fn history(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 }
 
 /// Send a payment reminder to the customer's Telegram now (owner or seller).
-async fn remind(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<serde_json::Value>> {
+async fn remind(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
     let shop_id = user.shop()?;
     telegram::notify::send_manual_reminder(&state, shop_id, id).await?;
     let mut conn = state.db.acquire().await?;
-    audit::record(&mut conn, Some(shop_id), Some(user.user_id), "customer.telegram_remind", "customer", Some(id), json!({})).await?;
+    audit::record(
+        &mut conn,
+        Some(shop_id),
+        Some(user.user_id),
+        "customer.telegram_remind",
+        "customer",
+        Some(id),
+        json!({}),
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
 /// Owner disconnects the customer's Telegram (no further messages).
-async fn unlink_telegram(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<CustomerDetailDto>> {
+async fn unlink_telegram(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<CustomerDetailDto>> {
     let shop_id = user.require_owner()?;
     let mut tx = state.db.begin().await?;
     let res = sqlx::query("UPDATE customers SET telegram_chat_id = NULL WHERE id = $1 AND shop_id = $2")
@@ -323,7 +409,16 @@ async fn unlink_telegram(State(state): State<AppState>, user: AuthUser, Path(id)
     if res.rows_affected() == 0 {
         return Err(AppError::not_found("Xaridor"));
     }
-    audit::record(&mut tx, Some(shop_id), Some(user.user_id), "customer.telegram_unlink", "customer", Some(id), json!({ "by": "shop" })).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        Some(user.user_id),
+        "customer.telegram_unlink",
+        "customer",
+        Some(id),
+        json!({ "by": "shop" }),
+    )
+    .await?;
     tx.commit().await?;
     load_detail(&state, &user, id).await.map(Json)
 }

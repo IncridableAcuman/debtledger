@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  NODE_VERSION: '24'
+
+jobs:
+  # ---- Stage 1: static checks + unit tests (no database) ----
+  backend-unit:
+    name: Backend · fmt, clippy, unit tests
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: 'rustfmt, clippy' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: backend, shared-key: backend }
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --lib
+
+  openapi:
+    name: OpenAPI · lint + route coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - run: npx --yes @redocly/cli@2.19.1 lint --config docs/redocly.yaml docs/openapi.yaml
+      - run: pip install pyyaml==6.0.2 && python3 -I scripts/openapi_routes_check.py
+
+  # ---- Stage 2: backend integration tests against a real Postgres ----
+  backend-integration:
+    name: Backend · integration tests (Postgres)
+    needs: backend-unit
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: qarz
+          POSTGRES_PASSWORD: qarz
+          POSTGRES_DB: qarzdaftar_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qarz -d qarzdaftar_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Throwaway CI database; not a secret.
+      TEST_DATABASE_URL: postgres://qarz:qarz@127.0.0.1:5432/qarzdaftar_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: backend, shared-key: backend }
+      - run: cargo test --tests --no-fail-fast
+
+  # ---- Stage 3: frontend lint + typecheck + build ----
+  frontend:
+    name: Frontend · lint, typecheck, build
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '${{ env.NODE_VERSION }}'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck:e2e
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with: { name: frontend-dist, path: frontend/dist, retention-days: 3 }
+
+  # ---- Stage 4: Playwright E2E (real API + built UI + Postgres) ----
+  e2e:
+    name: E2E · Playwright
+    needs: [backend-unit, frontend]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: qarz
+          POSTGRES_PASSWORD: qarz
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qarz"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgres://qarz:qarz@127.0.0.1:5432/qarzdaftar_e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: backend, shared-key: backend }
+      - name: Build API
+        run: cargo build
+        working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '${{ env.NODE_VERSION }}'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - uses: actions/download-artifact@v4
+        with: { name: frontend-dist, path: frontend/dist }
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Run E2E
+        run: npx playwright test
+        working-directory: frontend
+        env:
+          QD_BIN: ${{ github.workspace }}/backend/target/debug/qarzdaftar
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
+  # ---- Stage 5: production image + compose validation ----
+  docker:
+    name: Docker · build image, validate compose
+    needs: [backend-integration, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: qarzdaftar:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Validate compose files (placeholder values, not secrets)
+        run: |
+          docker compose config -q
+          POSTGRES_PASSWORD=ci JWT_SECRET=ci-placeholder-secret DOMAIN=example.test \
+            docker compose -f deploy/docker-compose.prod.yml config -q

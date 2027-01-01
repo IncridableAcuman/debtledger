@@ -44,18 +44,22 @@ pub async fn deliver(state: &AppState, target: &Target, kind: &str, html: &str) 
     if let Err(TgError::ChatGone(_)) = &result {
         // The user blocked the bot: stop messaging this chat.
         if let Some(cid) = target.customer_id {
-            let _ = sqlx::query("UPDATE customers SET telegram_chat_id = NULL WHERE id = $1 AND telegram_chat_id = $2")
-                .bind(cid)
-                .bind(target.chat_id)
-                .execute(&state.db)
-                .await;
+            let _ = sqlx::query(
+                "UPDATE customers SET telegram_chat_id = NULL WHERE id = $1 AND telegram_chat_id = $2",
+            )
+            .bind(cid)
+            .bind(target.chat_id)
+            .execute(&state.db)
+            .await;
         }
         if let Some(uid) = target.user_id {
-            let _ = sqlx::query("UPDATE users SET telegram_chat_id = NULL WHERE id = $1 AND telegram_chat_id = $2")
-                .bind(uid)
-                .bind(target.chat_id)
-                .execute(&state.db)
-                .await;
+            let _ = sqlx::query(
+                "UPDATE users SET telegram_chat_id = NULL WHERE id = $1 AND telegram_chat_id = $2",
+            )
+            .bind(uid)
+            .bind(target.chat_id)
+            .execute(&state.db)
+            .await;
         }
     }
     if let Err(e) = &result {
@@ -67,7 +71,9 @@ pub async fn deliver(state: &AppState, target: &Target, kind: &str, html: &str) 
 fn statement_link(state: &AppState, share_token: &str) -> String {
     match &state.config.public_url {
         // Telegram rejects messages whose links point at localhost/private hosts.
-        Some(url) if !url.contains("localhost") && !url.contains("127.0.0.1") => format!("\n\n<a href=\"{url}/s/{share_token}\">To'liq hisob varag'i</a>"),
+        Some(url) if !url.contains("localhost") && !url.contains("127.0.0.1") => {
+            format!("\n\n<a href=\"{url}/s/{share_token}\">To'liq hisob varag'i</a>")
+        }
         _ => String::new(),
     }
 }
@@ -167,7 +173,8 @@ async fn transaction_notice(state: &AppState, tx_id: Uuid) -> AppResult<()> {
     msg.push_str(&balance_line(row.balance_after));
     msg.push_str(&statement_link(state, &row.share_token));
 
-    let target = Target { shop_id: Some(row.shop_id), customer_id: Some(row.customer_id), user_id: None, chat_id };
+    let target =
+        Target { shop_id: Some(row.shop_id), customer_id: Some(row.customer_id), user_id: None, chat_id };
     let _ = deliver(state, &target, "transaction", &msg).await;
     Ok(())
 }
@@ -194,10 +201,7 @@ pub const REMINDER_SELECT: &str = "
 pub fn reminder_text(state: &AppState, r: &ReminderRow) -> String {
     let mut msg = format!("⏰ <b>Eslatma</b> — {}\n\n", esc(&r.shop_name));
     match r.oldest_due {
-        Some(d) => msg.push_str(&format!(
-            "Qarzingizni to'lash muddati <b>{}</b> da o'tgan.\n",
-            date(d)
-        )),
+        Some(d) => msg.push_str(&format!("Qarzingizni to'lash muddati <b>{}</b> da o'tgan.\n", date(d))),
         None => msg.push_str("Do'kondagi qarzingizni to'lashni unutmang.\n"),
     }
     msg.push_str(&balance_line(r.balance));
@@ -234,11 +238,14 @@ pub async fn send_manual_reminder(state: &AppState, shop_id: Uuid, customer_id: 
     if recent {
         return Err(AppError::bad("Eslatma yaqinda yuborilgan. Bir soatdan keyin qayta urinib ko'ring"));
     }
-    let target = Target { shop_id: Some(row.shop_id), customer_id: Some(row.customer_id), user_id: None, chat_id: row.chat_id };
-    deliver(state, &target, "reminder", &reminder_text(state, &row))
-        .await
-        .map_err(|e| match e {
-            TgError::ChatGone(_) => AppError::bad("Xaridor botni bloklagan — Telegram uzildi"),
-            _ => AppError::bad("Xabar yuborilmadi. Keyinroq qayta urinib ko'ring"),
-        })
+    let target = Target {
+        shop_id: Some(row.shop_id),
+        customer_id: Some(row.customer_id),
+        user_id: None,
+        chat_id: row.chat_id,
+    };
+    deliver(state, &target, "reminder", &reminder_text(state, &row)).await.map_err(|e| match e {
+        TgError::ChatGone(_) => AppError::bad("Xaridor botni bloklagan — Telegram uzildi"),
+        _ => AppError::bad("Xabar yuborilmadi. Keyinroq qayta urinib ko'ring"),
+    })
 }

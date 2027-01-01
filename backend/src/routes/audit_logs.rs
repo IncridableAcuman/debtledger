@@ -30,7 +30,11 @@ struct AuditQuery {
     offset: Option<i64>,
 }
 
-async fn list(State(state): State<AppState>, user: AuthUser, Query(q): Query<AuditQuery>) -> AppResult<Json<Vec<AuditDto>>> {
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<AuditQuery>,
+) -> AppResult<Json<Vec<AuditDto>>> {
     let shop_id = user.require_owner()?;
     let rows = sqlx::query_as(
         "SELECT a.id, a.user_id, u.full_name AS user_name, a.action, a.entity, a.entity_id, a.details, a.created_at

@@ -7,5 +7,5 @@ pub mod public;
 pub mod reports;
 pub mod shop;
 pub mod staff;
-pub mod transactions;
 pub mod telegram;
+pub mod transactions;

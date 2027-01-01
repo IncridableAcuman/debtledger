@@ -1,5 +1,6 @@
 //! Read-only customer statement, opened via a secret link the shop shares with the customer.
 use crate::error::{AppError, AppResult};
+use crate::ratelimit::ClientIp;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -47,7 +48,12 @@ struct Statement {
     entries: Vec<Entry>,
 }
 
-async fn statement(State(state): State<AppState>, Path(token): Path<String>) -> AppResult<Json<Statement>> {
+async fn statement(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    Path(token): Path<String>,
+) -> AppResult<Json<Statement>> {
+    ip.check(&state.public_ip_limiter)?;
     if token.len() < 20 || token.len() > 64 {
         return Err(AppError::not_found("Hisob varag'i"));
     }

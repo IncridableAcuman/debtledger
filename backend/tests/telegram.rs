@@ -19,10 +19,17 @@ const BLOCKED: i64 = -1;
 
 type Sent = Arc<Mutex<Vec<Value>>>;
 
-async fn mock_handler(State(sent): State<Sent>, Path(path): Path<String>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn mock_handler(
+    State(sent): State<Sent>,
+    Path(path): Path<String>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
     if path.ends_with("/sendMessage") {
         if body["chat_id"].as_i64() == Some(BLOCKED) {
-            return (StatusCode::FORBIDDEN, Json(json!({ "ok": false, "description": "Forbidden: bot was blocked by the user" })));
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "description": "Forbidden: bot was blocked by the user" })),
+            );
         }
         sent.lock().unwrap().push(body);
     }
@@ -120,16 +127,34 @@ async fn customer_links_and_gets_transaction_notices() {
     assert_eq!(messages_to(&sent, chat).len(), 2);
 
     // Payment notice.
-    let r = call(&app, "POST", "/api/transactions/payment", Some(&token), Some(json!({ "customer_id": c, "amount": 5000, "method": "card" }))).await;
+    let r = call(
+        &app,
+        "POST",
+        "/api/transactions/payment",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 5000, "method": "card" })),
+    )
+    .await;
     let pay_id = r.body["id"].as_str().unwrap().to_string();
     let msgs = wait_for(&sent, chat, 3).await;
     assert!(msgs[2].contains("To'lov qabul qilindi: <b>5 000 so'm</b> (plastik karta)"), "{}", msgs[2]);
     assert!(msgs[2].contains("15 000 so'm"));
 
     // Reversal notice.
-    call(&app, "POST", &format!("/api/transactions/{pay_id}/reverse"), Some(&token), Some(json!({ "reason": "xato" }))).await;
+    call(
+        &app,
+        "POST",
+        &format!("/api/transactions/{pay_id}/reverse"),
+        Some(&token),
+        Some(json!({ "reason": "xato" })),
+    )
+    .await;
     let msgs = wait_for(&sent, chat, 4).await;
-    assert!(msgs[3].contains("To'lov (5 000 so'm) bekor qilindi") && msgs[3].contains("20 000 so'm"), "{}", msgs[3]);
+    assert!(
+        msgs[3].contains("To'lov (5 000 so'm) bekor qilindi") && msgs[3].contains("20 000 so'm"),
+        "{}",
+        msgs[3]
+    );
 
     // Bot commands.
     bot::handle_update(&state, update(chat, "/balans")).await;
@@ -150,7 +175,14 @@ async fn customer_links_and_gets_transaction_notices() {
     // /stop unlinks; further operations send nothing.
     bot::handle_update(&state, update(chat, "/stop")).await;
     wait_for(&sent, chat, 8).await;
-    call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({ "customer_id": c, "amount": 1000 }))).await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({ "customer_id": c, "amount": 1000 })),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(messages_to(&sent, chat).len(), 8);
     let r = call(&app, "GET", &format!("/api/customers/{c}"), Some(&token), None).await;
@@ -167,9 +199,24 @@ async fn overdue_reminders_and_daily_summary() {
     link_customer(&app, &state, &token, &overdue, chat_overdue).await;
     link_customer(&app, &state, &token, &fine, chat_fine).await;
 
-    let yesterday = (chrono::Utc::now() + chrono::Duration::hours(5) - chrono::Duration::days(1)).date_naive();
-    call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({ "customer_id": overdue, "amount": 30000, "due_date": yesterday }))).await;
-    call(&app, "POST", "/api/transactions/debt", Some(&token), Some(json!({ "customer_id": fine, "amount": 10000, "due_date": "2099-01-01" }))).await;
+    let yesterday =
+        (chrono::Utc::now() + chrono::Duration::hours(5) - chrono::Duration::days(1)).date_naive();
+    call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({ "customer_id": overdue, "amount": 30000, "due_date": yesterday })),
+    )
+    .await;
+    call(
+        &app,
+        "POST",
+        "/api/transactions/debt",
+        Some(&token),
+        Some(json!({ "customer_id": fine, "amount": 10000, "due_date": "2099-01-01" })),
+    )
+    .await;
     wait_for(&sent, chat_overdue, 2).await;
     wait_for(&sent, chat_fine, 2).await;
 
@@ -232,6 +279,7 @@ async fn blocked_bot_unlinks_and_groups_are_ignored() {
     let (plain_app, _) = app_and_pool().await;
     let r = call(&plain_app, "GET", "/api/telegram/status", Some(&token), None).await;
     assert_eq!(r.body["enabled"], false);
-    let r = call(&plain_app, "POST", &format!("/api/customers/{c}/telegram/remind"), Some(&token), None).await;
+    let r =
+        call(&plain_app, "POST", &format!("/api/customers/{c}/telegram/remind"), Some(&token), None).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 }

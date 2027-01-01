@@ -5,11 +5,12 @@ import { useAuth } from '../lib/auth'
 import type { Shop } from '../lib/types'
 import { Alert, Badge, Button, Card, Field, Input, PageHeader } from '../components/ui'
 import { TelegramSettings } from '../components/TelegramCard'
+import { LOGIN_NOTICE_KEY } from '../lib/auth'
 
 const planLabel: Record<string, string> = { free: 'Bepul', standard: 'Standart', pro: 'Pro' }
 
 export function SettingsPage() {
-  const { session, isOwner, setShop } = useAuth()
+  const { session, isOwner, setShop, logout } = useAuth()
   const shop = session?.shop
   const [form, setForm] = useState({ name: shop?.name ?? '', address: shop?.address ?? '', phone: shop?.phone ? `+${shop.phone}` : '' })
   const [pw, setPw] = useState({ current_password: '', new_password: '' })
@@ -20,7 +21,11 @@ export function SettingsPage() {
   })
   const changePw = useMutation({
     mutationFn: () => post('/shop/password', pw),
-    onSuccess: () => setPw({ current_password: '', new_password: '' }),
+    // The server revokes every session on a password change: log in again with the new password.
+    onSuccess: async () => {
+      sessionStorage.setItem(LOGIN_NOTICE_KEY, "Parol o'zgartirildi. Yangi parol bilan qayta kiring.")
+      await logout()
+    },
   })
 
   return (

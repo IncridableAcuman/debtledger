@@ -73,7 +73,11 @@ struct Summary {
     top_debtors: Vec<TopDebtor>,
 }
 
-async fn summary(State(state): State<AppState>, user: AuthUser, Query(q): Query<RangeQuery>) -> AppResult<Json<Summary>> {
+async fn summary(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<RangeQuery>,
+) -> AppResult<Json<Summary>> {
     let shop_id = user.require_owner()?;
     let (from, to) = range(&q)?;
     let group = q.group.clone().unwrap_or_else(|| "day".into());
@@ -131,7 +135,11 @@ async fn summary(State(state): State<AppState>, user: AuthUser, Query(q): Query<
 /// CSV escaping for `;`-separated files (Excel in uz/ru locales uses `;`).
 fn csv_field(s: &str) -> String {
     // Neutralise spreadsheet formula injection.
-    let s = if s.starts_with(['=', '+', '-', '@']) && s.parse::<i64>().is_err() { format!("'{s}") } else { s.to_string() };
+    let s = if s.starts_with(['=', '+', '-', '@']) && s.parse::<i64>().is_err() {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
     if s.contains([';', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
@@ -172,11 +180,27 @@ fn method_label(m: Option<&str>) -> &'static str {
     }
 }
 
-async fn export_transactions(State(state): State<AppState>, user: AuthUser, Query(q): Query<RangeQuery>) -> AppResult<impl IntoResponse> {
+async fn export_transactions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<RangeQuery>,
+) -> AppResult<impl IntoResponse> {
     let shop_id = user.require_owner()?;
     let (from, to) = range(&q)?;
     #[allow(clippy::type_complexity)]
-    let data: Vec<(DateTime<Utc>, String, Option<String>, String, i64, i64, i64, Option<String>, Option<String>, bool, String)> = sqlx::query_as(
+    let data: Vec<(
+        DateTime<Utc>,
+        String,
+        Option<String>,
+        String,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+        bool,
+        String,
+    )> = sqlx::query_as(
         "SELECT t.created_at, c.full_name, c.phone, t.kind, t.amount, t.delta, t.balance_after,
                 t.payment_method, t.note, t.reversed, u.full_name
          FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN users u ON u.id = t.created_by
@@ -189,8 +213,17 @@ async fn export_transactions(State(state): State<AppState>, user: AuthUser, Quer
     .fetch_all(&state.db)
     .await?;
     let mut rows = vec![vec![
-        "Sana".into(), "Xaridor".into(), "Telefon".into(), "Operatsiya".into(), "Summa".into(),
-        "Ta'sir".into(), "Qoldiq".into(), "To'lov turi".into(), "Izoh".into(), "Holat".into(), "Xodim".into(),
+        "Sana".into(),
+        "Xaridor".into(),
+        "Telefon".into(),
+        "Operatsiya".into(),
+        "Summa".into(),
+        "Ta'sir".into(),
+        "Qoldiq".into(),
+        "To'lov turi".into(),
+        "Izoh".into(),
+        "Holat".into(),
+        "Xodim".into(),
     ]];
     for (at, name, phone, kind, amount, delta, after, method, note, reversed, by) in data {
         rows.push(vec![
@@ -218,7 +251,8 @@ async fn export_customers(State(state): State<AppState>, user: AuthUser) -> AppR
     .bind(shop_id)
     .fetch_all(&state.db)
     .await?;
-    let mut rows = vec![vec!["Xaridor".into(), "Telefon".into(), "Manzil".into(), "Qarz".into(), "Holat".into()]];
+    let mut rows =
+        vec![vec!["Xaridor".into(), "Telefon".into(), "Manzil".into(), "Qarz".into(), "Holat".into()]];
     for (name, phone, address, balance, archived) in data {
         rows.push(vec![
             name,

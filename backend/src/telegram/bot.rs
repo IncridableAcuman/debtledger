@@ -67,7 +67,16 @@ async fn link_customer(state: &AppState, chat_id: i64, token: &str) -> Result<()
         reply(state, chat_id, "Havola noto'g'ri yoki eskirgan. Do'kondan yangi havola so'rang.").await;
         return Ok(());
     };
-    audit::record(&mut tx, Some(shop_id), None, "customer.telegram_link", "customer", Some(customer_id), json!({})).await?;
+    audit::record(
+        &mut tx,
+        Some(shop_id),
+        None,
+        "customer.telegram_link",
+        "customer",
+        Some(customer_id),
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     let text = format!(
         "Assalomu alaykum, <b>{}</b>! 👋\n\nSiz <b>{}</b> do'koniga ulandingiz. Qarz yozilganda va to'lov qilinganda shu yerda xabar olasiz.\n\n{}\n\n/balans · /tarix · /stop",
@@ -83,11 +92,12 @@ async fn link_customer(state: &AppState, chat_id: i64, token: &str) -> Result<()
 
 async fn link_user(state: &AppState, chat_id: i64, code: &str) -> Result<(), sqlx::Error> {
     let mut tx = state.db.begin().await?;
-    let row: Option<(Uuid,)> =
-        sqlx::query_as("DELETE FROM telegram_link_codes WHERE code = $1 AND expires_at > now() RETURNING user_id")
-            .bind(code)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let row: Option<(Uuid,)> = sqlx::query_as(
+        "DELETE FROM telegram_link_codes WHERE code = $1 AND expires_at > now() RETURNING user_id",
+    )
+    .bind(code)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some((user_id,)) = row else {
         tx.rollback().await?;
         reply(state, chat_id, "Havola eskirgan. Sozlamalardan yangisini oling.").await;
@@ -101,12 +111,16 @@ async fn link_user(state: &AppState, chat_id: i64, code: &str) -> Result<(), sql
     .bind(user_id)
     .fetch_one(&mut *tx)
     .await?;
-    audit::record(&mut tx, shop_id, Some(user_id), "user.telegram_link", "user", Some(user_id), json!({})).await?;
+    audit::record(&mut tx, shop_id, Some(user_id), "user.telegram_link", "user", Some(user_id), json!({}))
+        .await?;
     tx.commit().await?;
     reply(
         state,
         chat_id,
-        &format!("✅ {}, Telegram hisobingiz QarzDaftar'ga ulandi. Har kuni kechqurun kunlik hisobot olasiz.", esc(&name)),
+        &format!(
+            "✅ {}, Telegram hisobingiz QarzDaftar'ga ulandi. Har kuni kechqurun kunlik hisobot olasiz.",
+            esc(&name)
+        ),
     )
     .await;
     Ok(())
@@ -126,7 +140,13 @@ async fn balance(state: &AppState, chat_id: i64) -> Result<(), sqlx::Error> {
     }
     let mut text = String::from("💰 <b>Qarzlaringiz</b>\n\n");
     for (shop, bal) in rows {
-        let amount = if bal > 0 { som(bal) } else if bal < 0 { format!("ortiqcha to'lov {}", som(-bal)) } else { "qarz yo'q ✅".into() };
+        let amount = if bal > 0 {
+            som(bal)
+        } else if bal < 0 {
+            format!("ortiqcha to'lov {}", som(-bal))
+        } else {
+            "qarz yo'q ✅".into()
+        };
         text.push_str(&format!("🏪 {}: <b>{}</b>\n", esc(&shop), amount));
     }
     reply(state, chat_id, &text).await;
@@ -176,7 +196,16 @@ async fn stop(state: &AppState, chat_id: i64) -> Result<(), sqlx::Error> {
     .fetch_all(&mut *tx)
     .await?;
     for (cid, sid) in &unlinked {
-        audit::record(&mut tx, Some(*sid), None, "customer.telegram_unlink", "customer", Some(*cid), json!({ "by": "customer" })).await?;
+        audit::record(
+            &mut tx,
+            Some(*sid),
+            None,
+            "customer.telegram_unlink",
+            "customer",
+            Some(*cid),
+            json!({ "by": "customer" }),
+        )
+        .await?;
     }
     sqlx::query("UPDATE users SET telegram_chat_id = NULL WHERE telegram_chat_id = $1")
         .bind(chat_id)
